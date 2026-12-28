@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Controls } from '../game/input';
+import { Button } from '../sim/world';
+
+const REACH = 52;
+
+/** Thumb controls. The left side walks, the right side looks, and Throw can be dragged to keep aiming. */
+export function Touch({ controls, onPause }: { controls: Controls; onPause: () => void }) {
+  const stick = useRef<HTMLDivElement>(null);
+  const walk = useRef<{ id: number; x: number; y: number } | null>(null);
+  const looks = useRef(new Map<number, { x: number; y: number }>());
+  const [ducking, setDucking] = useState(false);
+
+  useEffect(() => () => controls.letGo(), [controls]);
+
+  const place = (x: number, y: number, dx: number, dy: number, on: boolean) => {
+    const s = stick.current!;
+    s.classList.toggle('on', on);
+    s.style.left = on ? `${x}px` : '';
+    s.style.top = on ? `${y}px` : '';
+    (s.firstChild as HTMLElement).style.transform = `translate(${dx}px, ${dy}px)`;
+  };
+  const look = {
+    begin: (e: React.PointerEvent) => { looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); controls.looking = true; },
+    move: (e: React.PointerEvent) => {
+      const from = looks.current.get(e.pointerId);
+      if (!from) return;
+      controls.drag(e.clientX - from.x, e.clientY - from.y);
+      looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    },
+    end: (e: React.PointerEvent) => { looks.current.delete(e.pointerId); controls.looking = looks.current.size > 0; },
+  };
+  const capture = (e: React.PointerEvent) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the finger has already lifted */ } };
+
+  const hold = (button: number) => ({
+    onPointerDown: (e: React.PointerEvent) => { capture(e); controls.press(button, true); look.begin(e); },
+    onPointerMove: look.move,
+    onPointerUp: (e: React.PointerEvent) => { controls.press(button, false); look.end(e); },
+    onPointerCancel: (e: React.PointerEvent) => { controls.press(button, false); look.end(e); },
+  });
+
+  return (
+    <div className="pads">
+      <div
+        className="field"
+        onPointerDown={(e) => {
+          capture(e);
+          const box = e.currentTarget.getBoundingClientRect();
+          if (e.clientX - box.left < box.width * 0.45 && !walk.current) {
+            walk.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            place(e.clientX - box.left, e.clientY - box.top, 0, 0, true);
+          } else look.begin(e);
+        }}
+        onPointerMove={(e) => {
+          const w = walk.current;
+          if (w?.id !== e.pointerId) { look.move(e); return; }
+          let dx = e.clientX - w.x;
+          let dy = e.clientY - w.y;
+          const far = Math.hypot(dx, dy);
+          if (far > REACH) { dx *= REACH / far; dy *= REACH / far; }
+          const box = e.currentTarget.getBoundingClientRect();
+          place(w.x - box.left, w.y - box.top, dx, dy, true);
+          controls.walk(dx / REACH, dy / REACH);
+        }}
+        onPointerUp={lift} onPointerCancel={lift}
+      />
+      <div className="stick" ref={stick} aria-hidden="true"><i /></div>
+      <button className="pause" aria-label="Pause" onClick={onPause}><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
+      <div className="thumb">
+        <button className="throw" {...hold(Button.throw)}>Throw</button>
+        <button className="slap" {...hold(Button.ruler)}>Ruler</button>
+        <button className="again" {...hold(Button.reload)}>Reload</button>
+        <button className="duck" aria-pressed={ducking} onPointerDown={() => { controls.press(Button.crouch, !ducking); setDucking(!ducking); }}>{ducking ? 'Stand' : 'Duck'}</button>
+      </div>
+    </div>
+  );
+
+  function lift(e: React.PointerEvent) {
+    if (walk.current?.id !== e.pointerId) { look.end(e); return; }
+    walk.current = null;
+    controls.walk(0, 0);
+    place(0, 0, 0, 0, false);
+  }
+}

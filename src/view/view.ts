@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+import { M, TURN } from '../sim/maths';
+import { LUNCH_SPOTS } from '../sim/room';
+import type { GameEvent } from '../sim/step';
+import { ERASER, eyeOf, PAPER, PENCIL, RULES, SUPPLIES, TICKS, type World } from '../sim/world';
+import { Bits } from './bits';
+import { buildClassroom, type Classroom } from './classroom';
+import { Doodle } from './doodle';
+import { Hands } from './hands';
+import { flying, lunchbox } from './items';
+import { COLOURS } from './papers';
+
+export interface Pose { x: number; y: number; yaw: number; pitch: number; eye: number }
+export interface Moment { players: Pose[]; flying: Map<number, [number, number, number]> }
+
+const angle = (a: number) => (a / TURN) * Math.PI * 2;
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const mixAngle = (a: number, b: number, t: number) => a + (((((b - a) & 65535) + 32768) % 65536) - 32768) * t;
+
+export const capture = (w: World): Moment => ({
+  players: w.players.map((p) => ({ x: p.x, y: p.y, yaw: p.yaw, pitch: p.pitch, eye: eyeOf(p) })),
+  flying: new Map(w.flying.map((f) => [f.id, [f.x, f.y, f.z]])),
+});
+
+/** Draws the classroom. It reads the world and never changes it. */
+export class View {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
+  private room: Classroom;
+  private doodles: Doodle[];
+  private hands = new Hands();
+  private bits: Bits;
+  private air = new Map<number, { mesh: THREE.Object3D; kind: number }>();
+  private lunch = lunchbox();
+  private last = { x: 0, y: 0, yaw: 0, pitch: 0 };
+  private step = 0;
+  private shake = 0;
+  private quality = 1.5;
+  private slowFrames = 0;
+  private frames = 0;
+  private time = 0;
+
+  constructor(private canvas: HTMLCanvasElement, private calm: boolean) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    const phone = window.matchMedia('(pointer: coarse)').matches;
+    this.renderer.autoClear = false;
+    this.room = buildClassroom(this.scene);
+    if (phone) this.room.sun.shadow.mapSize.set(1024, 1024);
+    this.doodles = COLOURS.map((_, i) => new Doodle(i));
+    this.bits = new Bits(this.scene, calm);
+    this.doodles.forEach((d) => this.scene.add(d.root));
+    this.scene.add(this.lunch);
+    this.camera.rotation.order = 'YXZ';
+    this.resize();
+  }
+
+  destroy() { this.renderer.dispose(); this.renderer.forceContextLoss(); }
+
+  resize() {
+    const w = this.canvas.clientWidth || 1;
+    const h = this.canvas.clientHeight || 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality));
+    this.renderer.setSize(w, h, false);
+    for (const c of [this.camera, this.hands.camera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
+  }
+
+  /** If the PC struggles, draw fewer pixels. The rules are not affected. */
+  private pace(seconds: number) {
+    this.frames++;
+    if (seconds > 0.024) this.slowFrames++;
+    if (this.frames < 150) return;
+    if (this.slowFrames > 75 && this.quality > 0.6) {
+      this.quality = this.quality > 1.2 ? 1 : this.quality > 0.9 ? 0.8 : 0.6;
+      if (this.quality < 0.9) this.room.sun.shadow.autoUpdate = false;
+      this.resize();
+    }
+    this.frames = this.slowFrames = 0;
+  }
+
+  clear() {
+    this.bits.clear();
+    this.air.forEach((a) => this.scene.remove(a.mesh));
+    this.air.clear();
+    this.shake = 0;
+  }
+
+  events(events: GameEvent[], eyes: number) {
+    for (const e of events) {
+      const at = 'z' in e ? [e.x / M, e.z / M, e.y / M] as const : 'x' in e ? [e.x / M, 0.8, e.y / M] as const : null;
+      switch (e.type) {
+        case 'throw': this.doodles[e.who].threw(); if (e.who === eyes) this.hands.threw(); break;
+        case 'land': {
+          const f = this.air.get(e.id)?.mesh;
+          if (e.kind === PAPER) { const v = f ? new THREE.Vector3(0, 0, 1).applyQuaternion(f.quaternion) : new THREE.Vector3(); this.bits.drop(...at!, e.axis === 0 ? -v.x : v.x, e.axis === 1 ? -v.z : v.z); }
+          else if (e.kind === PENCIL && f) this.bits.stick(...at!, new THREE.Vector3(0, 0, -1).applyQuaternion(f.quaternion));
+          else if (e.kind === ERASER) this.bits.burst(...at!, 5, 0.8, 0.03, ['#ef8f9b', '#fff']);
+          break;
+        }
+        case 'bounce': this.bits.burst(...at!, 3, 0.9, 0.025, ['#ef8f9b', '#ffffff'], 0.5); break;
+        case 'burst': this.bits.burst(...at!, 70, 5, 0.09, ['#f1cd98', '#e6b877', '#f7b92b', '#e2452f'], 1.6); this.bits.puff(...at!, '#ffe3b0'); break;
+        case 'bat': this.bits.burst(...at!, 10, 2.4, 0.04, ['#ffe58a', '#ffffff'], 0.5); break;
+        case 'hit':
+          if (e.who !== eyes) this.bits.burst(...at!, e.head ? 14 : 7, 2, 0.06, ['#fffdf7', COLOURS[e.who]], 0.8);
+          if (e.who === eyes) this.shake = Math.min(1, this.shake + 0.5);
+          break;
+        case 'shielded': this.bits.burst(...at!, 5, 1.4, 0.04, ['#ffffff'], 0.4); break;
+        case 'out': this.bits.burst(...at!, 34, 3.4, 0.1, ['#fffdf7', COLOURS[e.who], '#fffdf7'], 1.5); break;
+        case 'back': this.bits.burst(...at!, 14, 2, 0.07, ['#fffdf7', COLOURS[e.who]], 0.7); break;
+        case 'lunch': this.bits.burst(...at!, 16, 2, 0.05, ['#55a86b', '#e8573f', '#ffffff'], 0.8); break;
+      }
+    }
+  }
+
+  /**
+   * `eyes` is the player to look through, or -1 for the menu's view of the whole room.
+   * `look` is your live mouse direction, so turning never waits for the next step.
+   */
+  draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number) {
+    this.pace(seconds);
+    this.time += seconds;
+    const poses = w.players.map((p, i): Pose => {
+      const a = before.players[i];
+      const jumped = !a || Math.abs(a.x - p.x) + Math.abs(a.y - p.y) > M;
+      return jumped ? { x: p.x, y: p.y, yaw: p.yaw, pitch: p.pitch, eye: eyeOf(p) } : {
+        x: mix(a.x, p.x, part), y: mix(a.y, p.y, part), yaw: mixAngle(a.yaw, p.yaw, part), pitch: mix(a.pitch, p.pitch, part), eye: mix(a.eye, eyeOf(p), part),
+      };
+    });
+    this.doodles.forEach((d, i) => {
+      const p = w.players[i];
+      if (p) d.show(p, poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time);
+      else d.root.visible = false;
+    });
+
+    const seen = new Set<number>();
+    for (const f of w.flying) {
+      seen.add(f.id);
+      let a = this.air.get(f.id);
+      if (!a) { a = { mesh: flying(f.kind), kind: f.kind }; this.air.set(f.id, a); this.scene.add(a.mesh); }
+      const [x0, y0, z0] = before.flying.get(f.id) ?? [f.x - f.vx, f.y - f.vy, f.z - f.vz];
+      const m = a.mesh;
+      const age = SUPPLIES[f.kind].life - f.life + part;
+      // It leaves from the eye, so slide it out from the throwing hand for the first moments.
+      const early = f.loose ? 0 : Math.max(0, 1 - age / 9);
+      const yaw = Math.atan2(f.vy, f.vx);
+      m.position.set(mix(x0, f.x, part) / M - Math.sin(yaw) * 0.2 * early, mix(z0, f.z, part) / M - 0.13 * early, mix(y0, f.y, part) / M + Math.cos(yaw) * 0.2 * early);
+      m.visible = age > 0.5;
+      m.lookAt(m.position.x - f.vx, m.position.y - f.vz, m.position.z - f.vy);
+      if (f.kind !== PENCIL) { m.rotateX(-this.time * 13); m.rotateZ(this.time * 7); }
+    }
+    for (const [id, a] of this.air) if (!seen.has(id)) { this.scene.remove(a.mesh); this.air.delete(id); }
+
+    this.lunch.visible = w.lunch >= 0;
+    if (w.lunch >= 0) { const s = LUNCH_SPOTS[w.lunch]; this.lunch.position.set(s.x / M, 0.5 + Math.sin(this.time * 2.6) * 0.06, s.y / M); this.lunch.rotation.y = this.time * 1.4; }
+    const left = Math.max(0, RULES.matchTicks - w.tick) / TICKS;
+    this.room.minuteHand.rotation.z = (left / 3600) * Math.PI * 2;
+    this.room.secondHand.rotation.z = (Math.ceil(left) / 60) * Math.PI * 2;
+    this.bits.move(seconds);
+
+    const c = this.camera;
+    const me = w.players[eyes];
+    if (!me) {
+      const t = this.time * 0.1;
+      c.fov = 58;
+      c.position.set(9 + Math.cos(t) * 6.6, 3.0, 6.7 + Math.sin(t) * 4.6);
+      c.lookAt(9 - Math.cos(t) * 1.5, 0.5, 6.7 - Math.sin(t) * 1.2);
+      const width = this.canvas.clientWidth; const height = this.canvas.clientHeight;
+      if (width > 860) c.setViewOffset(width, height, -width * 0.17, 0, width, height); else c.clearViewOffset();
+    } else {
+      const pose = poses[eyes];
+      const yaw = look && me.out === 0 ? look.yaw : pose.yaw;
+      const pitch = look && me.out === 0 ? look.pitch : pose.pitch;
+      const speed = seconds > 0 ? Math.hypot(pose.x - this.last.x, pose.y - this.last.y) / M / seconds / 4.6 : 0;
+      this.step += Math.min(1.2, speed) * seconds * 9;
+      this.shake = Math.max(0, this.shake - seconds * 4);
+      const jolt = this.calm ? 0 : this.shake * 0.03;
+      const bob = this.calm ? 0 : Math.min(1, speed) * 0.018;
+      const down = me.out > 0 ? Math.min(1, (RULES.outTicks - me.out) / 18) : 0;
+      if (c.view) c.clearViewOffset();
+      // A tall phone needs a taller view to see enough to the sides, and a very wide one needs less.
+      c.fov = c.aspect < 1 ? Math.min(88, (Math.atan(0.6 / c.aspect) * 360) / Math.PI) : c.aspect > 1.9 ? 62 : 72;
+      c.position.set(pose.x / M, mix(pose.eye / M, 0.22, down) + Math.abs(Math.sin(this.step)) * bob, pose.y / M);
+      c.rotation.set(angle(pitch) * (1 - down) + down * 0.25 + (Math.random() - 0.5) * jolt, -angle(yaw) - Math.PI / 2, down * 0.7 + (Math.random() - 0.5) * jolt);
+      if (me.out === 0) {
+        this.hands.wear(eyes);
+        const turnX = angle(((((yaw - this.last.yaw) % TURN) + TURN * 1.5) % TURN) - TURN / 2);
+        const shaving = this.hands.show(me, seconds, turnX, angle(pitch - this.last.pitch), Math.min(1.2, speed), this.calm);
+        if (shaving && Math.random() < seconds * 26) {
+          const ahead = new THREE.Vector3(0, -0.12, -0.45).applyEuler(c.rotation).add(c.position);
+          this.bits.burst(ahead.x, ahead.y, ahead.z, 2, 0.5, 0.022, ['#f1cd98', '#f7b92b'], 1.1);
+        }
+      }
+      this.last = { x: pose.x, y: pose.y, yaw, pitch };
+    }
+    c.updateProjectionMatrix();
+    this.renderer.clear();
+    this.renderer.render(this.scene, c);
+    if (me && me.out === 0) { this.renderer.clearDepth(); this.renderer.render(this.hands.scene, this.hands.camera); }
+  }
+}

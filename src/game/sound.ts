@@ -1,0 +1,98 @@
+import { M } from '../sim/maths';
+import type { GameEvent } from '../sim/step';
+import { ERASER, PAPER, PENCIL } from '../sim/world';
+
+/** Classroom noises made on the spot, so there are no audio files to load. */
+export class Sound {
+  on = true;
+  private a: AudioContext | null = null;
+  private noise: AudioBuffer | null = null;
+  private ear = { x: 0, y: 0 };
+
+  /** Browsers only allow sound after a click or key press. */
+  wake() {
+    try { this.a ??= new AudioContext(); void this.a.resume(); } catch { this.on = false; }
+  }
+
+  private get ready() { return this.on && this.a?.state === 'running'; }
+
+  play(events: GameEvent[], eyes: number, players: { x: number; y: number }[]) {
+    if (!this.ready) return;
+    this.ear = players[eyes] ?? this.ear;
+    for (const e of events) {
+      const spot = 'x' in e ? e : 'who' in e ? players[e.who] : this.ear;
+      const near = Math.max(0.08, 1 - Math.hypot(spot.x - this.ear.x, spot.y - this.ear.y) / M / 13);
+      const mine = 'who' in e && e.who === eyes;
+      const v = mine ? 1 : near * 0.7;
+      switch (e.type) {
+        case 'throw':
+          if (e.kind === PENCIL) this.tone(1500, 520, 0.05, 0.09 * v, 'triangle');
+          else this.hiss(0.16, 0.13 * v, 700, 2200);
+          break;
+        case 'reload':
+          if (e.kind === PENCIL) for (let i = 0; i < 6; i++) this.hiss(0.12, 0.09 * v, 2600, 1500, 0.2 + i * 0.17);
+          else if (e.kind === PAPER) for (let i = 0; i < 9; i++) this.hiss(0.05, (0.08 + Math.random() * 0.08) * v, 3000 + Math.random() * 2500, 2200, 0.08 + i * 0.085);
+          else for (let i = 0; i < 4; i++) this.tone(420 + Math.random() * 500, 300, 0.04, 0.05 * v, 'square', 0.1 + i * 0.2);
+          break;
+        case 'swing': this.hiss(0.15, 0.13 * v, 500, 2600); break;
+        case 'land': if (e.kind === PAPER) this.hiss(0.09, 0.11 * v, 1800, 900); else if (e.kind === PENCIL) this.tone(900, 420, 0.03, 0.06 * v, 'square'); break;
+        case 'bounce': if (e.kind === ERASER) this.tone(170, 420, 0.13, 0.17 * v, 'sine'); else this.tone(1900, 1300, 0.05, 0.05 * v, 'triangle'); break;
+        case 'burst': this.tone(300, 60, 0.22, 0.26 * v, 'triangle'); this.hiss(0.5, 0.24 * v, 2600, 600); break;
+        case 'bat': this.twang(0.24 * v); break;
+        case 'hit':
+          if (e.how === 4) this.twang(0.3 * v);
+          this.tone(e.head ? 760 : 420, e.head ? 300 : 190, 0.1, (e.by === eyes || mine ? 0.2 : 0.09) * v, 'sine');
+          if (e.by === eyes) this.tone(1250, 1250, 0.05, 0.08, 'triangle', 0.02);
+          break;
+        case 'out':
+          for (let i = 0; i < 7; i++) this.hiss(0.07, 0.2 * v, 2200 + Math.random() * 2500, 1200, i * 0.045);
+          if (e.by === eyes && e.who !== eyes) { this.tone(660, 660, 0.09, 0.11, 'triangle', 0.06); this.tone(990, 990, 0.16, 0.11, 'triangle', 0.15); }
+          if (mine) this.tone(300, 90, 0.6, 0.15, 'triangle');
+          break;
+        case 'back': this.tone(240, 720, 0.16, 0.08 * v, 'sine'); break;
+        case 'lunch': this.hiss(0.09, 0.2 * v, 2400, 1200); this.tone(520, 1040, 0.18, 0.1 * v, 'sine', 0.08); break;
+        case 'over': this.bell(1.6); break;
+      }
+    }
+  }
+
+  /** The school bell, for the start and the end. */
+  bell(length = 0.9) {
+    if (!this.ready) return;
+    const a = this.a!;
+    const gain = a.createGain();
+    const wobble = a.createOscillator();
+    const depth = a.createGain();
+    gain.gain.setValueAtTime(0.055, a.currentTime);
+    gain.gain.setValueAtTime(0.055, a.currentTime + length * 0.7);
+    gain.gain.linearRampToValueAtTime(0, a.currentTime + length);
+    wobble.type = 'square'; wobble.frequency.value = 19; depth.gain.value = 0.045;
+    wobble.connect(depth).connect(gain.gain);
+    for (const f of [1180, 1487, 2210]) { const o = a.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.connect(gain); o.start(); o.stop(a.currentTime + length); }
+    gain.connect(a.destination); wobble.start(); wobble.stop(a.currentTime + length);
+  }
+
+  private twang(volume: number) {
+    this.tone(150, 132, 0.4, volume, 'sawtooth'); this.tone(310, 262, 0.28, volume * 0.5, 'square'); this.hiss(0.05, volume, 1800, 800);
+  }
+
+  private fade(length: number, volume: number, wait: number) {
+    const a = this.a!; const g = a.createGain(); const t = a.currentTime + wait;
+    g.gain.setValueAtTime(Math.max(0.0002, volume), t); g.gain.exponentialRampToValueAtTime(0.0001, t + length); g.connect(a.destination);
+    return g;
+  }
+
+  private tone(from: number, to: number, length: number, volume: number, type: OscillatorType, wait = 0) {
+    const a = this.a!; const o = a.createOscillator(); const t = a.currentTime + wait;
+    o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length);
+    o.connect(this.fade(length, volume, wait)); o.start(t); o.stop(t + length);
+  }
+
+  private hiss(length: number, volume: number, from: number, to: number, wait = 0) {
+    const a = this.a!; const t = a.currentTime + wait;
+    if (!this.noise) { this.noise = a.createBuffer(1, a.sampleRate, a.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    const s = a.createBufferSource(); const f = a.createBiquadFilter();
+    s.buffer = this.noise; f.type = 'bandpass'; f.Q.value = 0.8; f.frequency.setValueAtTime(from, t); f.frequency.exponentialRampToValueAtTime(to, t + length);
+    s.connect(f).connect(this.fade(length, volume * 1.6, wait)); s.start(t, Math.random() * 0.4); s.stop(t + length);
+  }
+}

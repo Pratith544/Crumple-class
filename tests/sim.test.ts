@@ -4,7 +4,7 @@ import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
 import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
 import { step, type GameEvent } from '../src/sim/step';
-import { Button, createWorld, ERASER, fingerprint, IDLE, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Input } from '../src/sim/world';
+import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PENCIL, REWARD, RULES, SHARPENER, SUPPLIES, type Input } from '../src/sim/world';
 
 function playMatch(seed: number, levels: BotLevel[]) {
   const w = createWorld(seed, levels.length);
@@ -173,5 +173,109 @@ describe('supplies', () => {
     expect(fingerprint(a)).toBe(fingerprint(b));
     b.players[0].yaw++;
     expect(fingerprint(a)).not.toBe(fingerprint(b));
+  });
+});
+
+describe('walking', () => {
+  it('goes exactly the way a thumb stick points, and slower when it is pushed less', () => {
+    const go = (stick: number) => { const { w } = duel(3); const p = w.players[0]; const from = { x: p.x, y: p.y }; for (let i = 0; i < 30; i++) step(w, [{ ...IDLE, stick }, IDLE]); return [p.x - from.x, p.y - from.y]; };
+    const [ax, ay] = go(3 * 64 + 5); // 28 degrees to the right of ahead
+    expect((Math.atan2(ay, ax) * 180) / Math.PI).toBeCloseTo(28.1, 0);
+    const [sx, sy] = go(64 + 5);
+    expect(Math.hypot(sx, sy) / Math.hypot(ax, ay)).toBeCloseTo(0.41, 1);
+  });
+  it('steers you round the corner of a desk', () => {
+    const w = createWorld(1, 2);
+    Object.assign(w.players[1], { x: metres(16), y: metres(12) });
+    // Straight at a desk that ends at 5.0 m, with half a shoulder in its way
+    Object.assign(w.players[0], { x: metres(5.2), y: metres(5.15), yaw: 0 });
+    for (let i = 0; i < 60; i++) step(w, [{ ...IDLE, buttons: Button.forward }, IDLE]);
+    expect(w.players[0].x).toBeGreaterThan(metres(7.5));
+  });
+});
+
+describe('fair fights', () => {
+  it.each([PENCIL, PAPER, ERASER])('supply %i gets over a desk and hits the head of someone ducking behind it', (slot) => {
+    // The desk is 3.9 to 4.6 m deep and 0.78 m high. From here you see the top of their head.
+    const lands = Array.from({ length: 40 }, (_, k) => -5200 + k * 100).some((pitch) => {
+      const w = createWorld(1, 2);
+      Object.assign(w.players[0], { x: metres(3.9), y: metres(2.8), yaw: 16384, slot, shield: 0 });
+      Object.assign(w.players[1], { x: metres(3.9), y: metres(5.4), yaw: 49152, crouch: 9, shield: 0 });
+      let hit = false;
+      for (let i = 0; i < 40; i++) hit ||= step(w, [{ ...IDLE, yaw: 16384, pitch, slot, buttons: i === 0 ? Button.throw : 0 }, { ...IDLE, yaw: 49152, buttons: Button.crouch }]).some((e) => e.type === 'hit' && e.who === 1);
+      return hit;
+    });
+    expect(lands).toBe(true);
+  });
+  it('lets the ruler reach someone ducking right behind a desk', () => {
+    for (const ducker of [1]) {
+      const w = createWorld(1, 2);
+      Object.assign(w.players[0], { x: metres(3.9), y: metres(3.55), yaw: 16384, shield: 0, crouch: ducker === 0 ? 9 : 0 });
+      Object.assign(w.players[1], { x: metres(3.9), y: metres(4.95), yaw: 49152, shield: 0, crouch: ducker === 1 ? 9 : 0 });
+      const duck = (i: number) => (ducker === i ? Button.crouch : 0);
+      const events = Array.from({ length: 5 }, () => step(w, [{ ...IDLE, yaw: 16384, buttons: Button.ruler | duck(0) }, { ...IDLE, yaw: 49152, buttons: duck(1) }])).flat();
+      expect(events.some((e) => e.type === 'hit' && e.who === 1)).toBe(true);
+    }
+  });
+  it('never stops you at a stool, which you cannot see at your feet', () => {
+    const w = createWorld(1, 2);
+    Object.assign(w.players[0], { x: metres(3.69), y: metres(5.9), yaw: 49152 });
+    Object.assign(w.players[1], { x: metres(16), y: metres(12) });
+    for (let i = 0; i < 12; i++) step(w, [{ ...IDLE, yaw: 49152, buttons: Button.forward }, IDLE]);
+    expect(w.players[0].y).toBeLessThan(metres(5.4));
+  });
+});
+
+describe('a streak', () => {
+  /** Crumples player 1 with the ruler, `times` times, without ever being hit. */
+  function streak(players: number, times: number) {
+    const w = createWorld(1, players);
+    const events: GameEvent[] = [];
+    w.players.slice(2).forEach((p, i) => Object.assign(p, { x: metres(1), y: metres(9 + i * 0.7) }));
+    for (let n = 0; n < times; n++) {
+      Object.assign(w.players[0], { x: metres(8), y: metres(players > 6 ? 5.4 : 4), yaw: 0, shield: 0, wait: 0, swing: 0 });
+      Object.assign(w.players[1], { x: metres(9), y: metres(players > 6 ? 5.4 : 4), hp: 1, out: 0, shield: 0 });
+      events.push(...step(w, [{ ...IDLE, buttons: Button.ruler }]));
+    }
+    return { w, rewards: events.filter((e) => e.type === 'reward') };
+  }
+  it('of five earns a duster in the classroom and a flask in the lab', () => {
+    expect(streak(4, 4).rewards).toHaveLength(0);
+    expect(streak(4, 4).w.players[0].ammo[REWARD]).toBe(0);
+    expect(streak(4, 5).rewards).toEqual([{ type: 'reward', who: 0, kind: DUSTER, streak: 5 }]);
+    expect(streak(8, 5).rewards).toEqual([{ type: 'reward', who: 0, kind: FLASK, streak: 5 }]);
+    expect(streak(8, 10).w.players[0].ammo[REWARD]).toBe(2);
+  });
+  it('starts again when you are crumpled, but you keep a reward you have not thrown', () => {
+    const { w } = streak(4, 6);
+    Object.assign(w.players[1], { x: metres(9), y: metres(4), yaw: TURN / 2, hp: 100, out: 0, shield: 0, wait: 0 });
+    Object.assign(w.players[0], { hp: 1, shield: 0, swing: 0 });
+    step(w, [IDLE, { ...IDLE, yaw: TURN / 2, buttons: Button.ruler }]);
+    expect(w.players[0].out).toBeGreaterThan(0);
+    expect(w.players[0].streak).toBe(0);
+    for (let i = 0; i < RULES.outTicks; i++) step(w, []);
+    expect(w.players[0].ammo[REWARD]).toBe(1);
+  });
+  it('cannot be thrown before it is earned, or reloaded', () => {
+    const { w } = duel(3);
+    for (let i = 0; i < 40; i++) step(w, [{ ...IDLE, slot: REWARD, buttons: Button.throw | Button.reload }]);
+    expect(w.flying.every((f) => f.kind === PENCIL)).toBe(true);
+    expect(w.players[0].ammo[REWARD]).toBe(0);
+  });
+  it.each([[4, DUSTER], [8, FLASK]])('with %i players goes off among them, but not through a shelf', (players, kind) => {
+    const w = createWorld(1, players);
+    w.players.forEach((p, i) => Object.assign(p, { x: metres(1.2 + i * 0.7), y: metres(players > 6 ? 16.2 : 12.4), shield: 0 }));
+    const y = players > 6 ? 6.0 : 3.2;
+    Object.assign(w.players[0], { x: metres(7), y: metres(y), yaw: 0 });
+    Object.assign(w.players[1], { x: metres(11.5), y: metres(y) });
+    Object.assign(w.players[2], { x: metres(12.6), y: metres(y) });
+    w.players[0].ammo[REWARD] = 1;
+    const events: GameEvent[] = [];
+    for (let i = 0; i < 200; i++) events.push(...step(w, [{ ...IDLE, slot: REWARD, pitch: 700, buttons: i > 20 ? Button.throw : 0 }]));
+    const bursts = events.filter((e) => e.type === 'burst');
+    expect(bursts).toHaveLength(1);
+    expect(bursts[0]).toMatchObject({ kind });
+    expect(new Set(events.flatMap((e) => (e.type === 'hit' && e.how === kind ? [e.who] : [])))).toEqual(new Set([1, 2]));
+    expect(w.players[3].hp).toBe(100);
   });
 });

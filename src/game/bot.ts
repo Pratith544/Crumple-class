@@ -1,16 +1,16 @@
 import { below, M, nextRandom, TURN } from '../sim/maths';
 import { clear, ROOMS, standable, type Room } from '../sim/room';
 import {
-  Button, ERASER, eyeOf, heightOf, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Input, type Player, type World,
+  Button, ERASER, eyeOf, heightOf, kindOf, PAPER, PENCIL, REWARD, RULES, SHARPENER, SUPPLIES, type Input, type Player, type World,
 } from '../sim/world';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
-/** error: how far off it aims, in degrees. notice: steps before it reacts. turn: degrees per step. eager: chance to throw. */
-const SKILL: Record<BotLevel, { error: number; notice: number; turn: number; eager: number }> = {
-  easy: { error: 14, notice: 90, turn: 1.6, eager: 0.03 },
-  normal: { error: 7.5, notice: 36, turn: 3, eager: 0.1 },
-  hard: { error: 3.2, notice: 18, turn: 5, eager: 0.35 },
+/** error: how far off it aims, in degrees. notice: steps before it reacts. turn: degrees per step. eager: chance to throw. dance: how fast it sidesteps when you are close, 1 to 3. flap: how much worse it aims at arm's length. */
+const SKILL: Record<BotLevel, { error: number; notice: number; turn: number; eager: number; dance: 1 | 2 | 3; flap: number }> = {
+  easy: { error: 14, notice: 90, turn: 1.6, eager: 0.03, dance: 1, flap: 4 },
+  normal: { error: 7.5, notice: 36, turn: 3, eager: 0.1, dance: 1, flap: 3.2 },
+  hard: { error: 3.2, notice: 18, turn: 5, eager: 0.35, dance: 2, flap: 2 },
 };
 
 const CELL = M / 2;
@@ -34,6 +34,7 @@ export class Bot {
   private yaw = 0;
   private pitch = 0;
   private error = { yaw: 0, pitch: 0 };
+  private flap = 1;
   private seen = 0;
   private strafe = 1;
   private duck = false;
@@ -77,13 +78,15 @@ export class Bot {
       this.seen++;
       const distance = Math.hypot(target.x - p.x, target.y - p.y);
       this.slot = this.choose(p, distance);
-      const supply = SUPPLIES[this.slot];
+      const supply = SUPPLIES[kindOf(w, this.slot)];
       const time = distance / supply.speed;
       const lead = this.level === 'easy' ? 0 : time;
       const x = target.x + target.vx * lead - p.x;
       const y = target.y + target.vy * lead - p.y;
       const drop = (supply.gravity * time * time) / 2;
       const z = heightOf(target) * 0.62 + drop - eyeOf(p);
+      // A few degrees off still hits someone at arm's length, so up close a bot has to be clumsier to be fair.
+      this.flap = 1 + (skill.flap - 1) * Math.max(0, Math.min(1, (M * 4.5 - distance) / (M * 3)));
       const off = this.turn(Math.atan2(y, x), Math.atan2(z, distance), skill.turn, true);
       if (this.seen > skill.notice) {
         if (distance < RULES.ruler.reach * 0.9 && off < degrees(35)) buttons |= Button.ruler;
@@ -92,15 +95,21 @@ export class Bot {
       if (distance > M * 6.5) buttons |= Button.forward;
       else if (distance < M * 2.6 && this.level !== 'hard') buttons |= Button.back;
       else if (distance < M * 2.6) buttons |= Button.forward;
+      let stick = 0;
+      if (distance < M * 4.5) {
+        // Close up, sidestepping at full speed is no fun to aim at.
+        const ahead = distance < M * 2.6 ? -1 : 0;
+        stick = skill.dance * 64 + (Math.round((Math.atan2(this.strafe, ahead) / (2 * Math.PI)) * 64) & 63);
+      }
       buttons |= this.strafe > 0 ? Button.right : Button.left;
       if (this.duck && distance > M * 4) buttons |= Button.crouch;
       this.path = [];
       if (this.stuck(p)) this.strafe = -this.strafe;
-      return this.done(buttons);
+      return this.done(buttons, stick);
     }
 
     this.seen = 0;
-    if (p.ammo[p.slot] < SUPPLIES[p.slot].amount && p.reload[p.slot] === 0) buttons |= Button.reload;
+    if (p.slot !== REWARD && p.ammo[p.slot] < SUPPLIES[p.slot].amount && p.reload[p.slot] === 0) buttons |= Button.reload;
     if (--this.replan <= 0 || this.path.length === 0) {
       this.path = this.route(p, this.goal(w, p));
       this.replan = 70;
@@ -117,15 +126,15 @@ export class Bot {
     return this.done(buttons);
   }
 
-  private done(buttons: number): Input {
-    return { buttons, yaw: Math.round(this.yaw) & 65535, pitch: Math.round(this.pitch), slot: this.slot };
+  private done(buttons: number, stick = 0): Input {
+    return { stick, buttons, yaw: Math.round(this.yaw) & 65535, pitch: Math.round(this.pitch), slot: this.slot };
   }
 
   /** Turns part of the way there and says how far off it still is. */
   private turn(yaw: number, pitch: number, limit: number, aiming: boolean) {
     const circle = TURN / (2 * Math.PI);
-    const wantYaw = yaw * circle + (aiming ? this.error.yaw : 0);
-    const wantPitch = pitch * circle + (aiming ? this.error.pitch : 0);
+    const wantYaw = yaw * circle + (aiming ? this.error.yaw * this.flap : 0);
+    const wantPitch = pitch * circle + (aiming ? this.error.pitch * Math.min(2, this.flap) : 0);
     const off = ((((wantYaw - this.yaw + TURN / 2) % TURN) + TURN) % TURN) - TURN / 2;
     const most = degrees(limit);
     this.yaw += Math.max(-most, Math.min(most, off));
@@ -143,7 +152,9 @@ export class Bot {
 
   private choose(p: Player, distance: number) {
     const ready = (slot: number) => p.ammo[slot] > 0 && p.reload[slot] === 0;
-    const current = this.slot;
+    // Far enough away not to be caught in it
+    if (ready(REWARD) && distance > M * 4 && distance < M * 10) return REWARD;
+    const current = this.slot === REWARD ? PENCIL : this.slot;
     if (ready(current) && this.roll() < 0.985) return current;
     const wishes = distance > M * 7 ? [PENCIL, ERASER, PAPER] : this.roll() < 0.4 ? [SHARPENER, PAPER, ERASER, PENCIL]
       : this.roll() < 0.5 ? [PAPER, ERASER, PENCIL] : [PENCIL, PAPER, ERASER];

@@ -39,6 +39,9 @@ After each match the game replays it in the background and compares the two once
 
 - Bot names: `src/game/cast.ts`
 - Name tag colours for people and bots, and shirt colours: top of `src/view/papers.ts`
+- Streaks and their rewards: `streak` and `burst` in `src/sim/world.ts`, and `reward` for each map in `src/sim/room.ts`
+- Aim help on phones: `src/game/aim.ts`. It only works while Throw is held
+- How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`
 - Damage, reloads, match length: `SUPPLIES` and `RULES` in `src/sim/world.ts`
 - Maps, furniture and the score to win: `src/sim/room.ts`. Up to 6 players get the classroom, and 7 to 10 get the science lab.

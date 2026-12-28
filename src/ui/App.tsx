@@ -3,7 +3,7 @@ import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
 import { Session, type Note, type Status } from '../game/session';
 import { CLASSROOM } from '../sim/room';
-import { RULES, SUPPLIES } from '../sim/world';
+import { REWARD, RULES, SUPPLIES } from '../sim/world';
 import { forgetInvite, Friends, invite, Lobby } from './Class';
 import { SupplyIcon } from './icons';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
@@ -12,7 +12,7 @@ import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
 const SPEEDS = [0.5, 1, 2];
-const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a sharpener', 'a ruler'];
+const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a sharpener', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
 function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
@@ -95,7 +95,7 @@ export function App() {
     <main className={touch ? `${phase} fingers` : phase}>
       <canvas ref={canvas} role="img" aria-label="A classroom seen in 3D" />
 
-      {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.slot = i; } : undefined} />}
+      {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.choose(i); } : undefined} />}
       {phase === 'play' && !paused && !status?.ended && touch && <Touch controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
       {phase === 'menu' && status && (
@@ -111,6 +111,7 @@ export function App() {
                   {LEVELS.map((l) => <button key={l.id} aria-pressed={level === l.id} onClick={() => setLevel(l.id)}>{l.name}</button>)}
                 </div>
                 <button onClick={() => setPage('friends')}>Play with friends</button>
+                {touch && <p className="small upright">Turn your phone sideways to see more of the room.</p>}
                 {touch && <FullScreen />}
                 <details><summary>How to play</summary><Keys touch={touch} /></details>
               </>
@@ -200,10 +201,10 @@ function Keys({ touch }: { touch: boolean }) {
   if (touch) return (
     <dl className="keys">
       <div><dt>Left thumb</dt><dd>drag to walk</dd></div>
-      <div><dt>Right thumb</dt><dd>drag to look around</dd></div>
+      <div><dt>Right thumb</dt><dd>drag to look, swipe fast to spin round</dd></div>
       <div><dt>Throw</dt><dd>hold, and drag to aim</dd></div>
       <div><dt>Ruler</dt><dd>slap, or bat things back</dd></div>
-      <div><dt>Bottom cards</dt><dd>tap to choose what to throw</dd></div>
+      <div><dt>Bottom cards</dt><dd>choose what to throw. The last one is your reward for {RULES.streak} in a row</dd></div>
     </dl>
   );
   return (
@@ -211,6 +212,7 @@ function Keys({ touch }: { touch: boolean }) {
       <div><dt>Mouse</dt><dd>look, click to throw</dd></div>
       <div><dt>W A S D</dt><dd>walk</dd></div>
       <div><dt>1 to 4</dt><dd>choose what to throw</dd></div>
+      <div><dt>5</dt><dd>your reward for {RULES.streak} in a row</dd></div>
       <div><dt>R</dt><dd>reload (it also happens by itself)</dd></div>
       <div><dt>Right click or F</dt><dd>ruler: slap, or bat things back</dd></div>
       <div><dt>Shift</dt><dd>duck behind a desk</dd></div>
@@ -238,23 +240,31 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
 
       {me && me.out === 0 && (
         <>
-          <div className="cross" aria-hidden="true" />
+          <div className={status.onTarget ? 'cross on' : 'cross'} aria-hidden="true" />
           {reloading > 0 && <div className="reload"><span>{SUPPLIES[me.slot].reloading}…</span><i style={{ width: `${reloading * 100}%` }} /></div>}
           <div className="health" role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6z" /></svg>
             <div><span className={me.hp <= 30 ? 'low' : me.hp <= 60 ? 'half' : ''} style={{ width: `${me.hp}%` }} /></div><b>{me.hp}</b>
           </div>
           <ul className="supplies">
-            {SUPPLIES.map((s, i) => (
+            {SUPPLIES.slice(0, REWARD).map((s, i) => (
               <li key={s.name} className={i === me.slot ? 'chosen' : ''} aria-current={i === me.slot} onPointerDown={onChoose && (() => onChoose(i))}>
                 <kbd>{i + 1}</kbd><SupplyIcon kind={i} /><span>{s.name}</span><b>{me.ammo[i]}</b>
                 {me.reload[i] > 0 && <i style={{ width: `${me.reload[i] * 100}%` }} />}
               </li>
             ))}
+            <li className={`reward${me.ammo[REWARD] > 0 ? ' ready' : ''}${me.slot === REWARD ? ' chosen' : ''}`} aria-current={me.slot === REWARD} onPointerDown={onChoose && (() => onChoose(REWARD))}
+              aria-label={me.ammo[REWARD] > 0 ? `${SUPPLIES[status.reward].name}, ready to throw` : `${SUPPLIES[status.reward].name}: crumple ${RULES.streak} in a row to earn it. ${me.streak % RULES.streak} so far.`}>
+              <kbd>5</kbd><SupplyIcon kind={status.reward} />
+              {me.ammo[REWARD] > 0 ? <><span>{SUPPLIES[status.reward].name}</span><b>{me.ammo[REWARD]}</b></> : <em>{Array.from({ length: RULES.streak }, (_, i) => <i key={i} className={i < me.streak % RULES.streak ? 'on' : ''} />)}</em>}
+            </li>
           </ul>
         </>
       )}
-      {status.taken > 0 && me && <div key={status.taken} className="ouch" aria-hidden="true" />}
+      {status.earned > 0 && me && me.ammo[REWARD] > 0 && me.out === 0 && !replay && <div key={`e${status.earned}`} className="earned" role="status"><SupplyIcon kind={status.reward} /><div><strong>{RULES.streak} in a row!</strong><span>{small ? 'Tap the last card' : 'Press 5'} to throw {WITH[status.reward]}</span></div></div>}
+      {status.taken > 0 && me && <div key={status.taken} className="ouch" aria-hidden="true"><i style={{ rotate: `${status.hurtFrom}deg` }} /></div>}
+      {status.near.left && <svg className="near left" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your left"><path d="M19 5 6 20l13 15" /></svg>}
+      {status.near.right && <svg className="near right" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your right"><path d="m5 5 13 15L5 35" /></svg>}
       {me && me.out > 0 && status.lastOut && (
         <div className="outed">
           <strong>{status.lastOut.by === eyes ? 'You crumpled yourself' : `Crumpled by ${cast[status.lastOut.by]?.name}`}</strong>
@@ -267,6 +277,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
   );
 }
 
-function Told({ note: { by, who, how }, cast }: { note: Note; cast: Member[] }) {
+function Told({ note: { by, who, how, streak }, cast }: { note: Note; cast: Member[] }) {
+  if (streak > 0) return <><Who member={cast[who]} /> crumpled {streak} in a row and has {WITH[how]}!</>;
   return by === who ? <><Who member={cast[who]} /> got caught by their own {WITH[how].split(' ').slice(1).join(' ')}</> : <><Who member={cast[by]} /> crumpled <Who member={cast[who]} /> with {WITH[how]}</>;
 }

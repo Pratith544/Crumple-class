@@ -1,11 +1,13 @@
 import { GuestMatch, HostMatch, stepsFrom } from '../net/match';
 import { Room, type Me, type RoomView } from '../net/room';
 import { LONGEST, packSteps } from '../net/wire';
+import { M, metres } from '../sim/maths';
+import { clear, ROOMS } from '../sim/room';
 import { inputsAt, lengthOf, verify, type Recorder, type Replay, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, createWorld, fingerprint, IDLE, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
+import { Button, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
-import { towards } from './aim';
+import { pointing, towards } from './aim';
 import { Bot, type BotLevel } from './bot';
 import { castFor, type Member } from './cast';
 import { Controls } from './input';
@@ -13,7 +15,8 @@ import { Sound } from './sound';
 import { shouldTopUp } from './topup';
 
 export type Phase = 'menu' | 'play' | 'over' | 'replay';
-export interface Note { id: number; by: number; who: number; how: number; at: number }
+/** A line in the message feed: someone crumpled someone, or earned a reward for a streak. */
+export interface Note { id: number; by: number; who: number; how: number; at: number; streak: number }
 
 /** What the React screens need to know. A new object is sent only when something in it changes. */
 export interface Status {
@@ -25,10 +28,19 @@ export interface Status {
   /** Your own place in the match, and the place you are looking from. */
   mine: number;
   eyes: number;
-  me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean } | null;
+  me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean; streak: number } | null;
+  /** What a streak earns in this room, and a count that goes up each time you earn one. */
+  reward: number;
+  earned: number;
   notes: Note[];
   /** Counts up with every hit you take, so the screen can react to each one. */
   taken: number;
+  /** Where the last hit came from, in degrees: 0 is ahead, 90 is to your right. */
+  hurtFrom: number;
+  /** The cross is on someone. */
+  onTarget: boolean;
+  /** Someone is close by, but outside your view on that side. */
+  near: { left: boolean; right: boolean };
   lastOut: { by: number; how: number } | null;
   winner: number;
   verdict: Verdict | null;
@@ -73,6 +85,8 @@ export class Session {
   private notes: Note[] = [];
   private noteId = 0;
   private taken = 0;
+  private hurtFrom = 0;
+  private earned = 0;
   private lastOut: Status['lastOut'] = null;
   private finished = 0;
   private sent = '';
@@ -119,7 +133,7 @@ export class Session {
     this.world = world;
     this.before = capture(this.world);
     if (cast !== this.cast) { this.cast = cast; this.view.setCast(cast); }
-    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, lastOut: null, speed: 1, quiet: 0 });
+    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, earned: 0, lastOut: null, speed: 1, quiet: 0 });
     this.view.clear();
   }
 
@@ -198,7 +212,8 @@ export class Session {
     const { host, room } = this;
     if (!host || !room || !room.hosting) return;
     const count = host.world.tick - this.sentUpTo;
-    if (count < 1 || (count < 2 && !force)) return;
+    // Small groups get news at every step, which looks smoothest. A big class would drown the host's connection in it.
+    if (count < 1 || (count < 2 && !force && host.world.players.length > 6)) return;
     const steps = stepsFrom(host.recorder, this.sentUpTo, count);
     for (const place of room.places) room.sendSteps(place, packSteps(this.sentUpTo, steps, host.margin(place)));
     this.sentUpTo = host.world.tick;
@@ -293,6 +308,7 @@ export class Session {
   private advancePlay() {
     const w = this.world;
     if (this.controls.touch && !this.paused) this.helpAim();
+    this.controls.setRewarded(w.players[this.mine].ammo[REWARD] > 0);
     const presses = this.paused ? { ...IDLE, yaw: Math.round(this.controls.yaw) & 65535, slot: this.controls.slot } : this.controls.read();
     this.sinceThrow = presses.buttons & (Button.throw | Button.ruler) ? 0 : this.sinceThrow + 1;
     if (this.autoReload && presses.slot === w.players[this.mine].slot && shouldTopUp(w, this.mine, this.sinceThrow)) presses.buttons |= Button.reload;
@@ -303,7 +319,7 @@ export class Session {
         this.before = capture(this.guest.previous);
         if (this.unsent.inputs.length === 0) this.unsent.from = at;
         this.unsent.inputs.push(presses);
-        if (this.unsent.inputs.length >= 2) { this.room?.sendPresses(this.unsent.from, this.unsent.inputs); this.unsent = { from: 0, inputs: [] }; }
+        if (this.unsent.inputs.length >= (this.cast.length > 6 ? 2 : 1)) { this.room?.sendPresses(this.unsent.from, this.unsent.inputs); this.unsent = { from: 0, inputs: [] }; }
       }
       this.happened(events, this.guest.world);
       return;
@@ -327,23 +343,53 @@ export class Session {
     if (this.phase === 'play' && events.some((e) => e.type === 'back' && e.who === this.mine)) this.controls.face(w.players[this.mine].yaw);
   }
 
-  /** Thumbs are less exact than a mouse, so on a touch screen the aim leans towards someone you nearly have. */
+  /**
+   * Thumbs are less exact than a mouse. While you are throwing on a touch screen, the aim leans towards someone you
+   * nearly have. It does nothing while you only look around, and it never works against the way you are turning.
+   */
   private helpAim() {
     const c = this.controls;
-    if (!c.looking || this.world.players[this.mine].out > 0) return;
+    if (!c.throwing || this.world.players[this.mine].out > 0) return;
     const off = towards(this.world, this.mine, c.yaw, c.pitch, c.slot);
-    const pull = c.throwing ? 0.16 : 0.04;
-    if (off) c.nudge(off.yaw * pull, off.pitch * pull);
+    const against = off !== null && off.yaw * c.turnRate < 0 && Math.abs(c.turnRate) > 150;
+    if (off) c.nudge(against ? 0 : off.yaw * off.pull, off.pitch * off.pull);
   }
 
   private notice(events: GameEvent[], w: World) {
     for (const e of events) {
-      if (e.type === 'hit' && e.who === this.eyes) this.taken++;
+      if (e.type === 'hit' && e.who === this.eyes) {
+        this.taken++;
+        this.hurtFrom = e.by === e.who ? 180 : Math.round(this.side(w, e.by));
+      }
+      if (e.type === 'reward') {
+        if (e.who === this.eyes) this.earned++;
+        this.notes = [...this.notes, { id: ++this.noteId, by: e.who, who: e.who, how: e.kind, at: w.tick, streak: e.streak }].slice(-4);
+      }
       if (e.type !== 'out') continue;
-      this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick }].slice(-4);
+      this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick, streak: 0 }].slice(-4);
       if (e.who === this.eyes) this.lastOut = { by: e.by, how: e.how };
     }
     if (this.notes.length && w.tick - this.notes[0].at > 5 * TICKS) this.notes = this.notes.slice(1);
+  }
+
+  /** Which way someone is, in degrees from where you look. Right is positive. */
+  private side(w: World, who: number) {
+    const [me, o] = [w.players[this.eyes], w.players[who]];
+    const yaw = this.phase === 'play' ? this.controls.yaw : me.yaw;
+    const way = (Math.atan2(o.y - me.y, o.x - me.x) * 180) / Math.PI - (yaw / 65536) * 360;
+    return ((((way + 180) % 360) + 360) % 360) - 180;
+  }
+
+  private nearby(w: World) {
+    const near = { left: false, right: false };
+    const me = w.players[this.eyes];
+    if (!me || me.out > 0) return near;
+    w.players.forEach((o, i) => {
+      if (i === this.eyes || o.out > 0 || Math.hypot(o.x - me.x, o.y - me.y) > 5 * M) return;
+      const way = this.side(w, i);
+      if (Math.abs(way) > this.view.halfWidth && clear(ROOMS[w.room], me.x, me.y, eyeOf(me), o.x, o.y, heightOf(o) - metres(0.1))) near[way < 0 ? 'left' : 'right'] = true;
+    });
+    return near;
   }
 
   private finish() {
@@ -367,10 +413,10 @@ export class Session {
       secondsLeft: Math.ceil((RULES.matchTicks - w.tick) / TICKS),
       scores: w.players.map((q) => q.score),
       me: p ? {
-        hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0,
-        reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / SUPPLIES[i].reload) * 24) / 24 : 0)),
+        hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak,
+        reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / Math.max(1, SUPPLIES[i].reload)) * 24) / 24 : 0)),
       } : null,
-      notes: this.notes, taken: this.taken, lastOut: this.lastOut,
+      reward: kindOf(w, REWARD), earned: this.earned, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
       winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
       waiting: guest?.waiting ?? false,

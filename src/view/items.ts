@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ERASER, PAPER, PENCIL } from '../sim/world';
+import { DUSTER, ERASER, FLASK, PAPER, PENCIL } from '../sim/world';
 import { flat } from './classroom';
 import { INK, plainPaper } from './papers';
 
@@ -25,6 +25,8 @@ export const materials = {
   lined: null as THREE.Material | null,
   yellow: flat('#f7b92b'), wood: flat('#f1cd98'), lead: flat(INK), pink: flat('#ef8f9b'), blue: flat('#3f8fd0'),
   steel: flat('#b9c4cc'), blade: flat('#eef3f6'), ruler: flat('#f6cf4d'), green: flat('#55a86b'), red: flat('#e8573f'), white: flat('#ffffff'),
+  felt: flat('#59606b'), chalk: flat('#dfe3e6'), slime: flat('#6fd03a', { emissive: '#2c6a10' }), bubble: flat('#d6ff9e', { emissive: '#4f8a1e' }),
+  glass: new THREE.MeshLambertMaterial({ color: '#cfeef2', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false }),
 };
 export const linedPaper = () => (materials.lined ??= new THREE.MeshLambertMaterial({ map: plainPaper(), side: THREE.DoubleSide }));
 
@@ -62,6 +64,23 @@ export function sharpener() {
   return g;
 }
 
+/** A blackboard duster, full of chalk. */
+export function duster() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.BoxGeometry(0.075, 0.022, 0.15), materials.wood, 0, 0.022, 0), mesh(new THREE.BoxGeometry(0.03, 0.02, 0.11), materials.red, 0, 0.042, 0));
+  for (let i = 0; i < 5; i++) g.add(mesh(new THREE.BoxGeometry(0.075, 0.026, 0.024), i % 2 ? materials.felt : materials.chalk, 0, -0.002, -0.056 + i * 0.028));
+  return g;
+}
+
+/** A conical flask of something green that should not be shaken. */
+export function flask() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.034, 0.066, 0.07, 14), materials.slime, 0, -0.012, 0), mesh(new THREE.CylinderGeometry(0.02, 0.07, 0.115, 14, 1, true), materials.glass, 0, 0.01, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 12, 1, true), materials.glass, 0, 0.09, 0), mesh(new THREE.TorusGeometry(0.021, 0.004, 6, 14).rotateX(Math.PI / 2), materials.white, 0, 0.115, 0), mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.025, 10), materials.wood, 0, 0.122, 0));
+  for (let i = 0; i < 4; i++) g.add(mesh(new THREE.SphereGeometry(0.007 + (i % 2) * 0.004, 7, 6), materials.bubble, Math.cos(i * 2) * 0.03, 0.01 + i * 0.006, Math.sin(i * 2) * 0.03));
+  return g;
+}
+
 export function ruler() {
   const g = new THREE.Group();
   g.add(mesh(new THREE.BoxGeometry(0.052, 0.007, 0.5), materials.ruler, 0, 0, -0.25));
@@ -74,13 +93,13 @@ export const ball = () => mesh(ballShape, materials.paper);
 export function supply(kind: number): THREE.Object3D {
   if (kind === PENCIL) return pencil();
   if (kind === PAPER) { const b = ball(); b.scale.setScalar(0.72); return b; }
-  return kind === ERASER ? eraser() : sharpener();
+  return kind === ERASER ? eraser() : kind === DUSTER ? duster() : kind === FLASK ? flask() : sharpener();
 }
 
 /** Things in the air. A pencil sends only its lead. */
 export function flying(kind: number): THREE.Object3D {
   if (kind === PENCIL) { const s = mesh(new THREE.ConeGeometry(0.013, 0.13, 6), materials.lead); s.rotation.x = -Math.PI / 2; const g = new THREE.Group(); g.add(s); return g; }
-  const o = kind === PAPER ? ball() : kind === ERASER ? eraser() : sharpener();
+  const o = kind === PAPER ? ball() : supply(kind);
   if (kind !== PAPER) o.scale.setScalar(1.7);
   return o;
 }

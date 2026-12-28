@@ -4,7 +4,13 @@ export type Furniture = 'desk' | 'teacher' | 'shelf' | 'stack' | 'locker' | 'sto
 
 /** Every solid thing: position of one corner, then size, all in metres. */
 export interface Thing { kind: Furniture; x: number; y: number; w: number; d: number; h: number }
-export interface Box { x0: number; y0: number; x1: number; y1: number; h: number }
+export interface Box {
+  x0: number; y0: number; x1: number; y1: number; h: number;
+  /** Too low to see in front of your feet, so you step over it. Things still bounce off it. */
+  low: boolean;
+  /** Round, with this radius: at the height `from`, and at the top. Below `from` it is still a box. */
+  round?: { x: number; y: number; from: number; wide: number; top: number };
+}
 export interface Place { x: number; y: number }
 
 /** A map. x runs along the board, y runs away from it, z is height. */
@@ -19,6 +25,8 @@ export interface Room {
   /** `yaw` faces the middle of the room. */
   spawns: (Place & { yaw: number })[];
   lunch: Place[];
+  /** What a streak earns here: 4 is the duster, 5 the conical flask. */
+  reward: 4 | 5;
   /** The first to crumple this many classmates wins. */
   win: number;
 }
@@ -26,11 +34,15 @@ export interface Room {
 const place = (x: number, y: number): Place => ({ x: metres(x), y: metres(y) });
 
 /** Builds a room from its left half. Both halves are the same, so no side has better cover. */
-function room(name: string, size: Room['size'], half: Thing[], middle: Thing[], rest: Pick<Room, 'spawns' | 'lunch' | 'win'>): Room {
+function room(name: string, size: Room['size'], half: Thing[], middle: Thing[], rest: Pick<Room, 'spawns' | 'lunch' | 'win' | 'reward'>): Room {
   const things = [...half, ...half.map((t) => ({ ...t, x: size.width - t.x - t.w })), ...middle];
   return {
     name, size, things, width: metres(size.width), depth: metres(size.depth), height: metres(size.height),
-    boxes: things.map((t) => ({ x0: metres(t.x), y0: metres(t.y), x1: metres(t.x + t.w), y1: metres(t.y + t.d), h: metres(t.h) })),
+    boxes: things.map((t) => ({
+      x0: metres(t.x), y0: metres(t.y), x1: metres(t.x + t.w), y1: metres(t.y + t.d), h: metres(t.h), low: t.h < 0.5,
+      ...(t.kind === 'volcano' && { round: { x: metres(t.x + t.w / 2), y: metres(t.y + t.d / 2), from: metres(0.55), wide: metres(0.85), top: metres(0.2) } }),
+      ...(t.kind === 'skeleton' && { round: { x: metres(t.x + t.w / 2), y: metres(t.y + t.d / 2), from: 0, wide: metres(0.24), top: metres(0.2) } }),
+    })),
     ...rest,
   };
 }
@@ -61,6 +73,7 @@ export const CLASSROOM = room('Classroom', { width: 18, depth: 13, height: 3.6 }
   ],
   lunch: [place(9, 5.2), place(9, 8.2), place(1.2, 7.7), place(16.8, 7.7)],
   win: 10,
+  reward: 4,
 });
 
 const lab: Thing[] = [
@@ -93,6 +106,7 @@ export const LAB = room('Science lab', { width: 26, depth: 17, height: 4.2 }, la
   ],
   lunch: [place(13, 5.4), place(13, 11.2), place(1.4, 12.0), place(24.6, 12.0), place(6.8, 5.8), place(19.2, 5.8)],
   win: 15,
+  reward: 5,
 });
 
 export const ROOMS = [CLASSROOM, LAB];
@@ -102,7 +116,13 @@ export const roomFor = (players: number) => (players > CLASSROOM.spawns.length ?
 /** Is this point, grown by `r`, inside furniture, a wall, the floor or the ceiling? */
 export function solid(room: Room, x: number, y: number, z: number, r: number): boolean {
   if (x < r || y < r || z < r || x > room.width - r || y > room.depth - r || z > room.height - r) return true;
-  for (const b of room.boxes) if (z < b.h + r && x > b.x0 - r && x < b.x1 + r && y > b.y0 - r && y < b.y1 + r) return true;
+  for (const b of room.boxes) {
+    if (z >= b.h + r || x <= b.x0 - r || x >= b.x1 + r || y <= b.y0 - r || y >= b.y1 + r) continue;
+    if (!b.round || z < b.round.from) return true;
+    const { wide, top, from } = b.round;
+    const here = r + wide - Math.trunc(((wide - top) * (Math.min(z, b.h) - from)) / (b.h - from));
+    if ((x - b.round.x) * (x - b.round.x) + (y - b.round.y) * (y - b.round.y) < here * here) return true;
+  }
   return false;
 }
 
@@ -110,6 +130,12 @@ export function solid(room: Room, x: number, y: number, z: number, r: number): b
 export function standable(room: Room, x: number, y: number, r: number): boolean {
   if (x < r || y < r || x > room.width - r || y > room.depth - r) return false;
   for (const b of room.boxes) {
+    if (b.low) continue;
+    if (b.round && b.round.from === 0) {
+      const [ox, oy, reach] = [x - b.round.x, y - b.round.y, r + b.round.wide];
+      if (ox * ox + oy * oy < reach * reach) return false;
+      continue;
+    }
     const dx = x < b.x0 ? b.x0 - x : x > b.x1 ? x - b.x1 : 0;
     const dy = y < b.y0 ? b.y0 - y : y > b.y1 ? y - b.y1 : 0;
     if (dx * dx + dy * dy < r * r) return false;

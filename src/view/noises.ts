@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { RULER, RULES, type Kind } from '../sim/world';
 import { noise } from './papers';
 
-/** What each thing sounds like when it hits, in the order of the supplies and then the ruler. */
-const WORDS = [['POKE!', 'TIK!', 'YIP!'], ['PAF!', 'FWUMP!', 'POMF!'], ['BOING!', 'BLORP!', 'BOINK!'], ['KABONK!', 'CLONK!'], ['THWACK!', 'SLAP!', 'SPLAT!']];
+/** What each thing sounds like when it hits, in the order of the supplies, the two rewards and the ruler. */
+const WORDS = [['POKE!', 'TIK!', 'YIP!'], ['PAF!', 'FWUMP!', 'POMF!'], ['BOING!', 'BLORP!', 'BOINK!'], ['KABONK!', 'CLONK!'], ['POOF!', 'CHALKED!', 'ACHOO!'], ['KABLOOP!', 'FIZZZ!', 'BLUB!'], ['THWACK!', 'SLAP!', 'SPLAT!']];
 const ON_THE_HEAD = ['BONK!', 'DOINK!', 'OOF!'];
-const TONES = ['#f2a81d', '#2b7fd4', '#e8628a', '#e2452f', '#8a4fc0'];
+const TONES = ['#f2a81d', '#2b7fd4', '#e8628a', '#e2452f', '#5f86a8', '#5aa12c', '#8a4fc0'];
 
 /** Comic-book words that jump out of the spot you hit. */
 export class Noises {
@@ -15,7 +16,7 @@ export class Noises {
   constructor(private scene: THREE.Scene, private calm: boolean) {}
 
   pop(x: number, y: number, z: number, how: number, head: boolean, out: boolean) {
-    const words = out ? ['SCRUNCH!'] : head && how !== 4 ? ON_THE_HEAD : WORDS[how];
+    const words = out ? ['SCRUNCH!'] : head && how !== RULER && RULES.burst[how as Kind] === undefined ? ON_THE_HEAD : WORDS[how];
     const text = words[this.turn++ % words.length];
     const key = text + how;
     let map = this.made.get(key);

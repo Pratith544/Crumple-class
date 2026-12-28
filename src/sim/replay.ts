@@ -2,14 +2,14 @@ import { step } from './step';
 import { createWorld, fingerprint, TICKS, type Input, type World } from './world';
 
 /** Raise this whenever a rule, a supply or the room changes, because old replays would play out differently. */
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 
 /** A whole match: the starting number and what every player did. No positions are stored. */
 export interface Replay {
   version: number;
   seed: number;
   players: number;
-  /** Four numbers per player per step: buttons, yaw, pitch, slot. */
+  /** Five numbers per player per step: buttons, yaw, pitch, slot, stick. */
   inputs: number[];
   /** The world's fingerprint at the end of every second, and at the end of the match. */
   checks: number[];
@@ -21,17 +21,17 @@ export class Recorder {
     this.replay = { version: RULES_VERSION, seed, players, inputs: [], checks: [] };
   }
   add(inputs: Input[], after: World) {
-    for (const i of inputs) this.replay.inputs.push(i.buttons, i.yaw, i.pitch + 0, i.slot);
+    for (const i of inputs) this.replay.inputs.push(i.buttons, i.yaw, i.pitch + 0, i.slot, i.stick ?? 0);
     if (after.tick % TICKS === 0 || after.over) this.replay.checks.push(fingerprint(after));
   }
 }
 
-export const lengthOf = (r: Replay) => r.inputs.length / (4 * r.players);
+export const lengthOf = (r: Replay) => r.inputs.length / (5 * r.players);
 
 export function inputsAt(r: Replay, tick: number): Input[] {
   return Array.from({ length: r.players }, (_, p) => {
-    const at = (tick * r.players + p) * 4;
-    return { buttons: r.inputs[at], yaw: r.inputs[at + 1], pitch: r.inputs[at + 2], slot: r.inputs[at + 3] };
+    const at = (tick * r.players + p) * 5;
+    return { buttons: r.inputs[at], yaw: r.inputs[at + 1], pitch: r.inputs[at + 2], slot: r.inputs[at + 3], stick: r.inputs[at + 4] };
   });
 }
 

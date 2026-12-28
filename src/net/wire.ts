@@ -1,22 +1,22 @@
-import { RULES, SUPPLIES, type Input } from '../sim/world';
+import { RULES, SLOTS, type Input } from '../sim/world';
 
 /** Raise this when the messages change, so that old and new versions of the game do not try to talk. */
-export const WIRE = 2;
+export const WIRE = 3;
 
 /** The first byte of a message says what it is. */
 export const Kind = { talk: 0, presses: 1, steps: 2 } as const;
 
-const SIZE = 6; // bytes for one player's presses in one step
+const SIZE = 7; // bytes for one player's presses in one step
 export const LONGEST = 200; // steps in one message
 
 function put(view: DataView, at: number, i: Input) {
-  view.setUint8(at, i.buttons); view.setUint16(at + 1, i.yaw); view.setInt16(at + 3, i.pitch); view.setUint8(at + 5, i.slot);
+  view.setUint8(at, i.buttons); view.setUint16(at + 1, i.yaw); view.setInt16(at + 3, i.pitch); view.setUint8(at + 5, i.slot); view.setUint8(at + 6, i.stick ?? 0);
 }
 /** Anything can arrive from another computer, so keep every number within the rules. */
 function get(view: DataView, at: number): Input {
   return {
     buttons: view.getUint8(at), yaw: view.getUint16(at + 1),
-    pitch: Math.max(-RULES.maxPitch, Math.min(RULES.maxPitch, view.getInt16(at + 3))), slot: view.getUint8(at + 5) % SUPPLIES.length,
+    pitch: Math.max(-RULES.maxPitch, Math.min(RULES.maxPitch, view.getInt16(at + 3))), slot: view.getUint8(at + 5) % SLOTS, stick: view.getUint8(at + 6),
   };
 }
 

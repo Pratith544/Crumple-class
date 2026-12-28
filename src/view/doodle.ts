@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { M, TURN } from '../sim/maths';
-import { heightOf, RULES, type Player } from '../sim/world';
+import { heightOf, RULES, type Kind, type Player } from '../sim/world';
 import { flat } from './classroom';
 import { crumpled, materials, ruler, supply } from './items';
 import { crayon, face, hair, INK, nameTag, plainPaper, SHIRTS } from './papers';
@@ -35,7 +35,10 @@ export class Doodle {
   private head: THREE.Object3D;
   private held = new THREE.Group();
   private stick = ruler();
-  private slot = -1;
+  private kind = -1;
+  /** Smoothed: how fast they walk (0 to 1), and which way compared with where they look. */
+  private pace = 0;
+  private way = 0;
   private crumple: THREE.Mesh;
   private tag = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
   private label!: ReturnType<typeof nameTag>;
@@ -95,6 +98,8 @@ export class Doodle {
       if (o.name === 'outline') this.outlines.push(o);
       if (crowd && o instanceof THREE.Mesh && o.castShadow) { o.geometry.computeBoundingSphere(); o.castShadow = o.geometry.boundingSphere!.radius > 0.25; }
     });
+    this.body.rotation.order = 'YXZ';
+    this.legs.forEach((l) => { l.rotation.order = 'YXZ'; });
     this.lean.add(this.body);
     this.root.add(this.lean, this.stars, this.crumple, this.tag);
   }
@@ -151,7 +156,7 @@ export class Doodle {
     if (seesStars) this.dizzy = 1.3;
   }
 
-  show(p: Player, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number, seenFrom: THREE.Vector3) {
+  show(p: Player, kind: Kind, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number, seenFrom: THREE.Vector3) {
     this.root.position.set(x, 0, z);
     this.root.visible = !hidden;
     const gone = p.out > 0 ? (RULES.outTicks - p.out) / 60 : -1;
@@ -196,12 +201,27 @@ export class Doodle {
     const size = 0.55 + 0.17 * far;
     this.tag.scale.set(size, size * (160 / 512), 1);
 
-    const moved = Math.hypot(x - this.last.x, z - this.last.y);
+    const [dx, dz] = [x - this.last.x, z - this.last.y];
+    const moved = Math.hypot(dx, dz);
     this.last = { x, y: z };
-    const walking = seconds > 0 ? Math.min(1, moved / seconds / 3) : 0;
-    this.stride += moved < 1 ? moved * 3.4 : 0;
-    const swing = Math.sin(this.stride) * 0.75 * walking;
-    this.legs[0].rotation.x = swing; this.legs[1].rotation.x = -swing;
+    if (seconds > 0 && moved < 1) {
+      const soon = 1 - Math.exp(-seconds * 12);
+      this.pace += (Math.min(1, moved / seconds / 4) - this.pace) * soon;
+      if (moved / seconds > 0.4) {
+        // Their legs point the way they walk, even sideways, while they keep looking at you.
+        const turn = Math.atan2(dz, dx) - angle(yaw) - this.way;
+        this.way += Math.atan2(Math.sin(turn), Math.cos(turn)) * soon;
+      }
+    }
+    const back = Math.cos(this.way) < -0.2;
+    const hips = Math.atan2(Math.sin(this.way + (back ? Math.PI : 0)), Math.cos(this.way + (back ? Math.PI : 0)));
+    this.stride += (moved < 1 ? moved * 3.4 : 0) * (back ? -1 : 1);
+    const swing = Math.sin(this.stride) * 0.8 * this.pace;
+    this.legs[0].rotation.set(swing, -hips, 0); this.legs[1].rotation.set(-swing, -hips, 0);
+    // A soft bounce with every step, and a slight lean into the walk
+    this.body.position.y += (0.5 - 0.5 * Math.cos(this.stride * 2)) * 0.045 * this.pace;
+    this.body.rotation.x = Math.cos(this.way) * 0.07 * this.pace;
+    this.body.rotation.z = Math.sin(this.way) * 0.07 * this.pace;
     this.throwing = Math.max(0, this.throwing - seconds);
     const lift = -angle(pitch);
     const thrown = this.throwing > 0 ? Math.sin((this.throwing / 0.24) * Math.PI) : 0;
@@ -213,6 +233,6 @@ export class Doodle {
     this.head.rotation.x = Math.max(-0.6, Math.min(0.6, lift));
     this.head.rotation.z = Math.sin(time * 2 + p.x) * 0.04 + spring * 0.55 * this.blow.strength + (this.dizzy > 0 ? Math.sin(time * 8) * 0.12 : 0);
     if (spring !== 0 && p.swing === 0) { const fling = Math.abs(spring) * 1.7 * this.blow.strength; this.arms[1].rotation.x -= fling; this.arms[1].rotation.z = fling * 0.6; if (this.throwing === 0) this.arms[0].rotation.z = -fling * 0.5; } else this.arms[1].rotation.z = 0;
-    if (p.slot !== this.slot) { this.slot = p.slot; this.held.clear(); const s = supply(p.slot); s.scale.multiplyScalar(1.9); s.rotation.y = Math.PI; this.held.add(s); }
+    if (kind !== this.kind) { this.kind = kind; this.held.clear(); const s = supply(kind); s.scale.multiplyScalar(1.9); s.rotation.y = Math.PI; this.held.add(s); }
   }
 }

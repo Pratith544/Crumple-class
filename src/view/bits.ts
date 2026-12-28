@@ -27,10 +27,10 @@ export class Bits {
   private scraps: Scrap[] = [];
   private nextScrap = 0;
   private nextLead = 0;
-  private puffs: { mesh: THREE.Mesh; age: number }[] = [];
+  private puffs: { mesh: THREE.Mesh; age: number; life: number; size: number; drift: THREE.Vector3 }[] = [];
   private next = 0;
   private o = new THREE.Object3D();
-  private puffShape = new THREE.IcosahedronGeometry(1, 1);
+  private puffShape = new THREE.IcosahedronGeometry(1, 2);
 
   constructor(private scene: THREE.Scene, private calm: boolean) {
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.62), new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), SHOWN);
@@ -64,9 +64,20 @@ export class Bits {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
-  puff(x: number, y: number, z: number, colour: string) {
+  puff(x: number, y: number, z: number, colour: string, size = 2, life = 0.45, drift = new THREE.Vector3()) {
     const mesh = new THREE.Mesh(this.puffShape, new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.5, depthWrite: false }));
-    mesh.position.set(x, y, z); this.scene.add(mesh); this.puffs.push({ mesh, age: 0 });
+    mesh.position.set(x, y, z); this.scene.add(mesh); this.puffs.push({ mesh, age: 0, life, size, drift });
+  }
+
+  /** A big cloud made of several puffs that hangs in the air for a moment. */
+  cloud(x: number, y: number, z: number, colours: string[], wide: number) {
+    const count = this.calm ? 6 : 26;
+    for (let i = 0; i < count; i++) {
+      const a = i * 2.4;
+      const far = Math.sqrt((i + 0.5) / count) * wide * 0.62;
+      const up = 0.15 + ((i * 7) % 5) * 0.28 * (1 - far / wide);
+      this.puff(x + Math.cos(a) * far * 0.25, Math.max(0.25, y), z + Math.sin(a) * far * 0.25, colours[i % colours.length], 0.5 + ((i * 5) % 7) * 0.075, 0.95 + ((i * 3) % 5) * 0.16, new THREE.Vector3(Math.cos(a) * far, up, Math.sin(a) * far));
+    }
   }
 
   /** A paper ball that has hit something: it drops, rolls a little and stays there. */
@@ -81,7 +92,7 @@ export class Bits {
     o.updateMatrix(); this.leads.setMatrixAt(this.nextLead++ % LEADS, o.matrix); this.leads.instanceMatrix.needsUpdate = true;
   }
 
-  move(seconds: number) {
+  move(seconds: number, eye: THREE.Vector3) {
     const o = this.o;
     this.bits.forEach((b, i) => {
       if (b.age > b.life) return;
@@ -110,9 +121,10 @@ export class Bits {
 
     this.puffs = this.puffs.filter((p) => {
       p.age += seconds;
-      const t = p.age / 0.45;
-      p.mesh.scale.setScalar(0.3 + Math.sqrt(Math.min(1, t)) * 1.7);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.45 * (1 - t));
+      const t = p.age / p.life;
+      p.mesh.scale.setScalar(p.size * (0.15 + (1 - (1 - Math.min(1, t)) ** 4) * 0.85));
+      p.mesh.position.addScaledVector(p.drift, seconds * Math.exp(-p.age * 4.5) * 3.4);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, Math.min(0.72, 1.3 * (1 - t))) * Math.min(1, Math.max(0, (p.mesh.position.distanceTo(eye) - p.size * 0.8) / 1.1)); // see-through right in front of you
       if (t < 1) return true;
       this.scene.remove(p.mesh); (p.mesh.material as THREE.Material).dispose();
       return false;

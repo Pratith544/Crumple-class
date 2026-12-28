@@ -1,6 +1,6 @@
 import { M } from '../sim/maths';
 import type { GameEvent } from '../sim/step';
-import { ERASER, PAPER, PENCIL } from '../sim/world';
+import { DUSTER, ERASER, FLASK, PAPER, PENCIL, RULER } from '../sim/world';
 
 /** Classroom noises made on the spot, so there are no audio files to load. */
 export class Sound {
@@ -37,10 +37,13 @@ export class Sound {
         case 'swing': this.hiss(0.15, 0.13 * v, 500, 2600); break;
         case 'land': if (e.kind === PAPER) this.hiss(0.09, 0.11 * v, 1800, 900); else if (e.kind === PENCIL) this.tone(900, 420, 0.03, 0.06 * v, 'square'); break;
         case 'bounce': if (e.kind === ERASER) this.tone(170, 420, 0.13, 0.17 * v, 'sine'); else this.tone(1900, 1300, 0.05, 0.05 * v, 'triangle'); break;
-        case 'burst': this.tone(300, 60, 0.22, 0.26 * v, 'triangle'); this.hiss(0.5, 0.24 * v, 2600, 600); break;
+        case 'burst':
+          if (e.kind === DUSTER) { this.tone(130, 38, 0.45, 0.42 * v, 'sine'); this.hiss(0.9, 0.34 * v, 1500, 300); this.hiss(0.16, 0.3 * v, 4200, 2200, 0.75); this.tone(900, 380, 0.13, 0.09 * v, 'triangle', 0.77); break; } // and somebody sneezes
+          if (e.kind === FLASK) { for (let i = 0; i < 5; i++) this.tone(2400 + Math.random() * 2600, 1800, 0.12, 0.08 * v, 'triangle', i * 0.02); this.tone(160, 45, 0.4, 0.36 * v, 'sine'); for (let i = 0; i < 9; i++) this.tone(260 + Math.random() * 300, 700, 0.07, 0.09 * v, 'sine', 0.12 + i * 0.07); break; }
+          this.tone(300, 60, 0.22, 0.26 * v, 'triangle'); this.hiss(0.5, 0.24 * v, 2600, 600); break;
         case 'bat': this.twang(0.24 * v); break;
         case 'hit':
-          if (e.how === 4) this.twang(0.3 * v);
+          if (e.how === RULER) this.twang(0.3 * v);
           this.tone(e.head ? 760 : 420, e.head ? 300 : 190, 0.1, (e.by === eyes || mine ? 0.2 : 0.09) * v, 'sine');
           // A squeaky toy, only for hits you land
           if (e.by === eyes && e.who !== eyes) { this.tone(620, 1500, 0.07, 0.1, 'triangle', 0.02); this.tone(1500, 560, 0.11, 0.1, 'triangle', 0.09); }
@@ -50,6 +53,7 @@ export class Sound {
           if (e.by === eyes && e.who !== eyes) { this.tone(660, 660, 0.09, 0.11, 'triangle', 0.06); this.tone(990, 990, 0.16, 0.11, 'triangle', 0.15); }
           if (mine) this.tone(300, 90, 0.6, 0.15, 'triangle');
           break;
+        case 'reward': if (mine) [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, i === 3 ? 0.35 : 0.1, 0.12, 'triangle', 0.25 + i * 0.09)); else this.tone(392, 370, 0.25, 0.05, 'triangle', 0.2); break;
         case 'back': this.tone(240, 720, 0.16, 0.08 * v, 'sine'); break;
         case 'lunch': this.hiss(0.09, 0.2 * v, 2400, 1200); this.tone(520, 1040, 0.18, 0.1 * v, 'sine', 0.08); break;
         case 'over': this.bell(1.6); break;

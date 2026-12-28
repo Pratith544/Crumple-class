@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { ERASER, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Player } from '../sim/world';
-import { ball, eraser, linedPaper, pencil, ruler, sharpener } from './items';
+import { DUSTER, ERASER, FLASK, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Kind, type Player } from '../sim/world';
+import { ball, duster, eraser, flask, linedPaper, pencil, ruler, sharpener } from './items';
 import { SHIRTS, crayon, INK, plainPaper } from './papers';
 
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -12,7 +12,7 @@ export class Hands {
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
   private right = new THREE.Group();
   private left = new THREE.Group();
-  private things = [pencil(), ball(), eraser(), sharpener()];
+  private things = [pencil(), ball(), eraser(), sharpener(), duster(), flask()];
   private stick = ruler();
   private helper = sharpener();
   private sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.2, 4, 4), linedPaper());
@@ -22,6 +22,7 @@ export class Hands {
   private throwing = 0;
   private sway = { x: 0, y: 0 };
   private step = 0;
+  private time = 0;
   private who = -1;
 
   constructor() {
@@ -32,6 +33,7 @@ export class Hands {
     this.things[PENCIL].position.set(0, 0.052, -0.06); this.things[PENCIL].rotation.x = 0.12;
     this.things[PAPER].position.set(0, 0.066, -0.03); this.things[PAPER].scale.setScalar(0.56);
     this.things[ERASER].position.set(0, 0.056, -0.04); this.things[SHARPENER].position.set(0, 0.06, -0.04);
+    this.things[DUSTER].position.set(0, 0.07, -0.04); this.things[DUSTER].rotation.set(0.25, 0.5, 0); this.things[FLASK].position.set(0, 0.105, -0.04);
     this.stick.position.set(0, 0.045, -0.02); this.right.add(this.stick);
     this.helper.position.set(0, 0.055, -0.04); this.helper.rotation.y = Math.PI; this.left.add(this.helper);
     this.sheet.position.set(0, 0.1, -0.04); this.sheet.rotation.x = -0.5; this.right.add(this.sheet);
@@ -65,12 +67,13 @@ export class Hands {
   threw() { this.throwing = 1; }
 
   /** Returns true while pencil shavings should be falling. */
-  show(p: Player, seconds: number, turnX: number, turnY: number, speed: number, calm: boolean): boolean {
-    const supply = SUPPLIES[p.slot];
+  show(p: Player, kind: Kind, seconds: number, turnX: number, turnY: number, speed: number, calm: boolean): boolean {
+    const supply = SUPPLIES[kind];
     if (p.slot !== this.slot) { this.slot = p.slot; this.raise = 0; }
     this.raise = Math.min(1, this.raise + seconds * 5);
     this.throwing = Math.max(0, this.throwing - seconds * (p.slot === PENCIL ? 7 : 4));
     this.step += seconds * speed * 9;
+    this.time += seconds;
     const settle = Math.exp(-seconds * 9);
     this.sway.x = Math.max(-0.05, Math.min(0.05, this.sway.x * settle + turnX * 0.02));
     this.sway.y = Math.max(-0.05, Math.min(0.05, this.sway.y * settle + turnY * 0.02));
@@ -79,15 +82,16 @@ export class Hands {
     const reloading = p.reload[p.slot] > 0 ? 1 - p.reload[p.slot] / supply.reload : -1;
     const swinging = p.swing > 0 ? 1 - p.swing / RULES.ruler.active : -1;
     this.stick.visible = swinging >= 0;
-    this.things.forEach((t, i) => { t.visible = i === p.slot && swinging < 0 && (p.ammo[i] > 0 || i === PENCIL) && (reloading < 0 || i === PENCIL); });
+    this.things.forEach((t, i) => { t.visible = i === kind && swinging < 0 && (p.ammo[p.slot] > 0 || i === PENCIL) && (reloading < 0 || i === PENCIL); });
     this.sheet.visible = this.helper.visible = false;
 
     const r = this.right;
-    r.position.set(Math.min(0.155, this.camera.aspect * 0.144) - this.sway.x + Math.sin(this.step) * 0.006 * bob, -0.135 + this.sway.y - Math.abs(Math.cos(this.step)) * 0.008 * bob - (1 - ease(this.raise)) * 0.25, -0.42);
+    r.position.set(Math.min(0.155, this.camera.aspect * 0.144) - this.sway.x + Math.sin(this.step) * 0.006 * bob, -0.135 + this.sway.y - (0.5 + 0.5 * Math.cos(this.step * 2)) * 0.008 * bob - (1 - ease(this.raise)) * 0.25, -0.42);
     r.rotation.set(0.1, 0.16, 0);
     const l = this.left;
     l.position.set(-0.3, -0.5, -0.42); l.rotation.set(0.1, -0.3, 0);
 
+    if (kind === FLASK && !calm) this.things[FLASK].rotation.z = Math.sin(this.time * 5) * 0.09;
     const k = this.throwing;
     if (k > 0) {
       if (p.slot === PENCIL) { r.position.z += k * 0.035; r.rotation.x += k * 0.16; }

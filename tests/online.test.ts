@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { pointing, towards } from '../src/game/aim';
 import { Bot } from '../src/game/bot';
 import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
 import { GuestMatch, HostMatch, stepsFrom } from '../src/net/match';
@@ -90,6 +91,37 @@ describe('an online match', () => {
     for (let t = 10; t < 60; t++) expect(Math.abs(seen[t] - real[t])).toBeLessThan(M / 100);
   });
 
+  it('shows other people moving about as smoothly as they really do', () => {
+    const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 2);
+    const host = new HostMatch(3, cast, 'easy');
+    const guest = new GuestMatch(3, 2, 1);
+    const delay = uneven(2, 4); // about 100 ms there and back
+    const still: Input = { buttons: 0, yaw: 0, pitch: 0, slot: 0 };
+    // Changes direction and turns all the time, the way people do.
+    const wander = (t: number): Input => ({ ...still, buttons: [1, 9, 8, 0, 4, 5, 1, 2][Math.floor(t / 23) % 8], yaw: Math.round(8000 * Math.sin(t / 31) + 5000 * Math.sin(t / 13)) & 65535 });
+    const post: { at: number; run: () => void }[] = [];
+    const real: number[][] = [];
+    const shown: number[][] = [];
+    let owed = 0;
+    for (let now = 0; now < 1500; now++) {
+      host.advance(wander(now));
+      real.push([host.world.players[0].x, host.world.players[0].y]);
+      const from = host.world.tick - 1;
+      const [steps, margin] = [stepsFrom(host.recorder, from, 1), host.margin(1)];
+      post.push({ at: now + delay(), run: () => guest.receive(from, steps, margin) });
+      for (let i = post.length - 1; i >= 0; i--) if (post[i].at <= now) post.splice(i, 1)[0].run();
+      guest.catchUp();
+      for (owed += guest.pace(1 / 60); owed >= 1; owed--) { const t = guest.world.tick; guest.advance(still); post.push({ at: now + delay(), run: () => host.take(1, t, [still]) }); }
+      guest.smooth(1 / 60);
+      const [a, b, s] = [guest.previous.players[0], guest.world.players[0], guest.slide[0]];
+      shown.push([a.x + (b.x - a.x) * owed + s.x, a.y + (b.y - a.y) * owed + s.y]);
+    }
+    const jolts = (path: number[][]) => path.slice(200, -2).map((_, k) => Math.hypot(...[0, 1].map((n) => path[k + 202][n] - 2 * path[k + 201][n] + path[k + 200][n])) / M);
+    const typical = (path: number[][]) => Math.sqrt(jolts(path).reduce((sum, j) => sum + j * j, 0) / jolts(path).length);
+    expect(typical(shown)).toBeLessThan(typical(real) * 1.7);
+    expect(Math.max(...jolts(shown))).toBeLessThan(0.2); // and never a visible jump
+  });
+
   it('fills in lost steps, stops guessing when nothing comes, and hands a place to a bot', () => {
     const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 3);
     const host = new HostMatch(9, cast, 'normal');
@@ -129,6 +161,25 @@ describe('auto reload', () => {
     expect(shouldTopUp(w, 0, 60)).toBe(true);
     me.reload[0] = 5;
     expect(shouldTopUp(w, 0, 60)).toBe(false); // already reloading
+  });
+});
+
+describe('aim help on a phone', () => {
+  const at = (distance: number, side: number) => {
+    const w = createWorld(1, 2);
+    Object.assign(w.players[0], { x: metres(5), y: metres(3.2) });
+    Object.assign(w.players[1], { x: metres(5 + distance), y: metres(3.2 + side), shield: 0 });
+    return w;
+  };
+  it('looks much further to the side for someone close, and leaves a good aim alone', () => {
+    expect(towards(at(6, 1.6), 0, 0, 0, 0)).toBeNull();
+    expect(towards(at(1.6, 0.9), 0, 0, 0, 0)!.yaw).toBeGreaterThan(0);
+    expect(towards(at(1.6, 0), 0, 0, 0, 0)!.yaw).toBeCloseTo(0);
+  });
+  it('knows when the cross is on someone', () => {
+    expect(pointing(at(4, 0), 0, 0, 0)).toBe(true);
+    expect(pointing(at(4, 1), 0, 0, 0)).toBe(false);
+    expect(pointing(at(4, 0), 0, 0, 3000)).toBe(false);
   });
 });
 

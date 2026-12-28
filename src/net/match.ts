@@ -76,6 +76,14 @@ export class HostMatch {
   }
 }
 
+/** How quickly the picture catches up with the guess. Lower is smoother, and higher is closer to the truth. */
+const SOFT = 14;
+const SOFT_TURN = 18;
+/** How many steps to believe that others keep walking the way they were. After that the guess lets them slow down. */
+const SURE = 9;
+/** How many steps early a guest's presses should reach the host. */
+const EARLY = 2;
+
 /** Runs the match for a guest. */
 export class GuestMatch {
   /** The agreed match so far. */
@@ -84,8 +92,11 @@ export class GuestMatch {
   /** The guess, a few steps ahead. This is what the guest sees. */
   world: World;
   previous: World;
-  /** How far the picture still is from the guess, so corrections slide instead of jumping. */
-  slide: { x: number; y: number; yaw: number }[];
+  /**
+   * How far the picture still is from the guess, and how fast that gap is changing. When the guess was wrong, both the
+   * place and the speed of a person on screen carry on as they were, and a soft spring closes the gap.
+   */
+  slide: { x: number; y: number; yaw: number; vx: number; vy: number; vyaw: number }[];
   /** The host's game and this one came out differently. This should never happen. */
   drifted = false;
   private mine = new Map<number, Input>();
@@ -102,7 +113,7 @@ export class GuestMatch {
     this.world = cloneWorld(this.agreed);
     this.previous = cloneWorld(this.agreed);
     this.latest = this.agreed.players.map((p) => ({ ...IDLE, yaw: p.yaw }));
-    this.slide = this.agreed.players.map(() => ({ x: 0, y: 0, yaw: 0 }));
+    this.slide = this.agreed.players.map(() => ({ x: 0, y: 0, yaw: 0, vx: 0, vy: 0, vyaw: 0 }));
   }
 
   /** Too far ahead of the last news to go on guessing. */
@@ -127,7 +138,7 @@ export class GuestMatch {
   isMine(e: GameEvent) { return (e.type === 'throw' || e.type === 'reload' || e.type === 'swing') && e.who === this.me; }
 
   private guess(tick: number): Input[] {
-    return this.latest.map((held, i) => (i === this.me ? this.mine.get(tick) ?? held : { ...held, buttons: held.buttons & ~(Button.throw | Button.ruler | Button.reload) }));
+    return this.latest.map((held, i) => (i === this.me ? this.mine.get(tick) ?? held : { ...held, buttons: tick - this.agreed.tick < SURE ? held.buttons & ~(Button.throw | Button.ruler | Button.reload) : held.buttons & Button.crouch }));
   }
 
   receive(from: number, steps: Input[][], margin: number) {
@@ -136,7 +147,7 @@ export class GuestMatch {
     this.margins.push(margin);
     // Judge by the worst of the recent arrivals, so an uneven connection gets a little more room.
     if (this.margins.length < (this.agreed.tick < 90 ? 4 : 30)) return;
-    const off = 3 - Math.min(...this.margins);
+    const off = EARLY - Math.min(...this.margins);
     this.margins = [];
     if (Math.abs(off) > 1) { this.owed = off; this.settle = 0.5 + Math.abs(off) / 40; }
   }
@@ -168,16 +179,25 @@ export class GuestMatch {
       const s = this.slide[i];
       const was = seen.players[i];
       const [x, y] = [s.x + was.x - p.x, s.y + was.y - p.y];
-      const far = Math.abs(x) + Math.abs(y) > 2 * M || p.out > 0 || was.out > 0;
+      const far = Math.abs(x) + Math.abs(y) > 4 * M || p.out > 0 || was.out > 0;
       const yaw = s.yaw + ((((was.yaw - p.yaw) & 65535) + 32768) % 65536) - 32768;
-      this.slide[i] = far ? { x: 0, y: 0, yaw: 0 } : { x, y, yaw: i === this.me ? 0 : yaw };
+      this.slide[i] = far ? { x: 0, y: 0, yaw: 0, vx: 0, vy: 0, vyaw: 0 }
+        : { x, y, yaw: i === this.me ? 0 : yaw, vx: s.vx + (was.vx - p.vx) * 60, vy: s.vy + (was.vy - p.vy) * 60, vyaw: i === this.me ? 0 : s.vyaw };
     });
     return events.filter((e) => !this.isMine(e));
   }
 
   smooth(seconds: number) {
-    const keep = Math.exp(-seconds * 11);
-    for (const s of this.slide) { s.x *= keep; s.y *= keep; s.yaw *= keep; }
+    const fade = (gap: number, speed: number, k: number): [number, number] => {
+      const push = (speed + k * gap) * seconds;
+      const keep = Math.exp(-k * seconds);
+      return [(gap + push) * keep, (speed - k * push) * keep];
+    };
+    for (const s of this.slide) {
+      [s.x, s.vx] = fade(s.x, s.vx, SOFT);
+      [s.y, s.vy] = fade(s.y, s.vy, SOFT);
+      [s.yaw, s.vyaw] = fade(s.yaw, s.vyaw, SOFT_TURN);
+    }
   }
 
   /** The guess for where things are, but the agreed facts for who is hurt and who is out. */

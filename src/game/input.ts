@@ -1,5 +1,5 @@
 import { TURN } from '../sim/maths';
-import { Button, RULES, SUPPLIES, type Input } from '../sim/world';
+import { Button, REWARD, RULES, SLOTS, type Input } from '../sim/world';
 
 /** Names follow the key's place, so other keyboard layouts work too. */
 const KEYS: Record<string, number> = {
@@ -8,21 +8,30 @@ const KEYS: Record<string, number> = {
 };
 const LOOK = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const PER_PIXEL = 0.0022 * (TURN / (2 * Math.PI));
-const PER_TOUCH = 0.0062 * (TURN / (2 * Math.PI));
+/** How far a finger turns you, for each point it moves. A slow finger aims finely, and a quick swipe spins you round. */
+const FINE = 0.0056 * (TURN / (2 * Math.PI));
+const QUICK = 0.0185 * (TURN / (2 * Math.PI));
 const PER_SECOND = 2.3 * (TURN / (2 * Math.PI));
 
 /** Mouse and keyboard. Arrow keys also look around, for people without a mouse. */
 export class Controls {
   yaw = 0;
   pitch = 0;
+  /** What you are holding. Use choose() to change it. */
   slot = 0;
+  /** You have a duster or a flask to throw. */
+  rewarded = false;
+  private usual = 0;
   sensitivity = 1;
   /** Set while someone plays with their fingers. The mouse events a tap also sends are then ignored. */
   touch = false;
-  /** A finger is turning the view. */
-  looking = false;
   private pressed = 0;
-  private steps = 0;
+  private stick = 0;
+  /** Finger movement that still has to be shown. Spreading it over a few frames hides the shaking of a thumb. */
+  private turning = { x: 0, y: 0 };
+  private swipe = 0;
+  /** Which way, and how fast, a finger is turning you. */
+  turnRate = 0;
   private held = new Set<string>();
   private mouse = 0;
   private live = false;
@@ -73,39 +82,60 @@ export class Controls {
   /** The mouse is being used to look around, and cannot leave the game. */
   get locked() { return document.pointerLockElement === this.canvas; }
 
-  face(yaw: number) { this.yaw = yaw; this.pitch = 0; this.slot = 0; }
+  face(yaw: number) { this.yaw = yaw; this.pitch = 0; this.slot = this.usual = 0; }
 
   /** Turning with the arrow keys happens smoothly, once per drawn frame. */
   turn(seconds: number) {
     const on = (k: string) => (this.held.has(k) ? 1 : 0);
     this.aim((on('ArrowRight') - on('ArrowLeft')) * PER_SECOND * seconds, (on('ArrowDown') - on('ArrowUp')) * PER_SECOND * 0.6 * seconds);
+    const part = 1 - Math.exp(-seconds * 60);
+    this.turnRate = this.turning.x;
+    this.aim(this.turning.x * part, this.turning.y * part);
+    this.turning.x *= 1 - part;
+    this.turning.y *= 1 - part;
+  }
+
+  choose(slot: number) {
+    if (slot === REWARD && !this.rewarded) return;
+    this.slot = slot;
+    if (slot !== REWARD) this.usual = slot;
+  }
+
+  /** Call when the number of rewards changes. After the last one, you go back to what you held before. */
+  setRewarded(on: boolean) {
+    this.rewarded = on;
+    if (!on && this.slot === REWARD) this.slot = this.usual;
   }
 
   read(): Input {
-    let buttons = this.mouse | this.pressed | this.steps;
+    let buttons = this.mouse | this.pressed;
     for (const k of this.held) buttons |= KEYS[k] ?? 0;
-    return { buttons, yaw: Math.round(this.yaw) & 65535, pitch: Math.round(this.pitch), slot: this.slot };
+    return { buttons, yaw: Math.round(this.yaw) & 65535, pitch: Math.round(this.pitch), slot: this.slot, stick: this.stick };
   }
 
   press(button: number, on: boolean) { this.pressed = on ? this.pressed | button : this.pressed & ~button; }
 
-  /** Each part of the thumb stick runs from -1 to 1. Walking goes in eight directions, as with the keys. */
+  /** Each part of the thumb stick runs from -1 to 1. You walk exactly the way you push, slower if you push less. */
   walk(right: number, down: number) {
     const far = Math.hypot(right, down);
-    this.steps = 0;
-    if (far < 0.25) return;
-    if (right / far > 0.38) this.steps |= Button.right;
-    if (right / far < -0.38) this.steps |= Button.left;
-    if (down / far > 0.38) this.steps |= Button.back;
-    if (down / far < -0.38) this.steps |= Button.forward;
+    const level = far < 0.18 ? 0 : far < 0.5 ? 1 : far < 0.8 ? 2 : 3;
+    this.stick = level === 0 ? 0 : level * 64 + (Math.round((Math.atan2(right, -down) / (2 * Math.PI)) * 64) & 63);
   }
 
-  drag(right: number, down: number) { this.aim(right * PER_TOUCH * this.sensitivity, down * PER_TOUCH * this.sensitivity); }
+  /** `seconds` is the time since this finger last moved. */
+  drag(right: number, down: number, seconds: number) {
+    const speed = Math.hypot(right, down) / Math.max(0.004, Math.min(0.1, seconds)); // points a second
+    this.swipe += (speed - this.swipe) * 0.6;
+    const quick = Math.min(1, Math.max(0, (this.swipe - 160) / 900));
+    const per = (FINE + (QUICK - FINE) * quick * quick * (3 - 2 * quick)) * this.sensitivity;
+    this.turning.x += right * per;
+    this.turning.y += down * Math.min(per, FINE * 1.6 * this.sensitivity);
+  }
 
   /** Moves the aim a little towards a target. */
   nudge(yaw: number, pitch: number) { this.aim(yaw, -pitch); }
   get throwing() { return (this.pressed & Button.throw) !== 0; }
-  letGo() { this.pressed = this.steps = 0; this.looking = false; }
+  letGo() { this.pressed = this.stick = 0; this.turning = { x: 0, y: 0 }; this.swipe = this.turnRate = 0; }
 
   private aim(right: number, down: number) {
     this.yaw = (((this.yaw + right) % TURN) + TURN) % TURN;
@@ -118,8 +148,8 @@ export class Controls {
   private up = (e: KeyboardEvent) => this.held.delete(e.code);
   private down = (e: KeyboardEvent) => {
     if (!this.live || e.ctrlKey || e.metaKey || e.altKey) return;
-    const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
-    if (digit) this.slot = Number(digit[1]) - 1;
+    const digit = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
+    if (digit) this.choose(Number(digit[1]) - 1);
     else if (e.code in KEYS || LOOK.has(e.code)) this.held.add(e.code);
     else return;
     e.preventDefault();
@@ -137,6 +167,9 @@ export class Controls {
   };
   private lift = (e: MouseEvent) => { this.mouse &= ~(e.button === 0 ? Button.throw : e.button === 2 ? Button.ruler : 0); };
   private wheel = (e: WheelEvent) => {
-    if (this.live && e.deltaY) this.slot = (this.slot + (e.deltaY > 0 ? 1 : SUPPLIES.length - 1)) % SUPPLIES.length;
+    if (this.live && e.deltaY) {
+      const count = this.rewarded ? SLOTS : REWARD;
+      this.choose((this.slot + (e.deltaY > 0 ? 1 : count - 1)) % count);
+    }
   };
 }

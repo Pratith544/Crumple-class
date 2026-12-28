@@ -1,22 +1,23 @@
-import { along, below, cos, M, nextRandom, sin } from './maths';
+import { along, below, cos, metres, nextRandom, sin } from './maths';
 import { clear, ROOMS, solid, standable } from './room';
 import {
-  Button, eyeOf, heightOf, IDLE, PENCIL, RULER, RULES, SHARPENER, SUPPLIES, ERASER,
-  type Cause, type Flying, type Input, type Player, type Slot, type World,
+  Button, ERASER, eyeOf, fullBelt, heightOf, IDLE, kindOf, PENCIL, REWARD, RULER, RULES, SHARPENER, SLOTS, SUPPLIES,
+  type Cause, type Flying, type Input, type Kind, type Player, type World,
 } from './world';
 
 /** Things that happened in a step, for sound and effects. The rules never read them. */
 export type GameEvent =
-  | { type: 'throw'; who: number; kind: Slot }
-  | { type: 'reload'; who: number; kind: Slot }
+  | { type: 'throw'; who: number; kind: Kind }
+  | { type: 'reload'; who: number; kind: Kind }
   | { type: 'swing'; who: number }
-  | { type: 'land'; kind: Slot; x: number; y: number; z: number; axis: 0 | 1 | 2; id: number }
-  | { type: 'bounce'; kind: Slot; x: number; y: number; z: number }
-  | { type: 'burst'; x: number; y: number; z: number }
+  | { type: 'land'; kind: Kind; x: number; y: number; z: number; axis: 0 | 1 | 2; id: number }
+  | { type: 'bounce'; kind: Kind; x: number; y: number; z: number }
+  | { type: 'burst'; kind: Kind; x: number; y: number; z: number }
   | { type: 'bat'; who: number; x: number; y: number; z: number }
   | { type: 'hit'; who: number; by: number; how: Cause; damage: number; head: boolean; x: number; y: number; z: number }
   | { type: 'shielded'; who: number; by: number; x: number; y: number; z: number }
   | { type: 'out'; who: number; by: number; how: Cause; x: number; y: number }
+  | { type: 'reward'; who: number; kind: Kind; streak: number }
   | { type: 'back'; who: number; x: number; y: number }
   | { type: 'lunch'; who: number; x: number; y: number }
   | { type: 'over' };
@@ -52,25 +53,26 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
   if (p.swing > 0) p.swing--;
   p.crouch = on(Button.crouch) ? Math.min(RULES.crouchSteps, p.crouch + 1) : Math.max(0, p.crouch - 1);
 
-  walk(w, p, who, input.buttons);
+  walk(w, p, who, input);
 
   // Switching stops a reload, except the sharpener, which refills by itself.
-  if (input.slot !== p.slot && SUPPLIES[input.slot]) {
+  if (input.slot !== p.slot && input.slot >= 0 && input.slot < SLOTS && (input.slot !== REWARD || p.ammo[REWARD] > 0)) {
     if (p.slot !== SHARPENER) p.reload[p.slot] = 0;
     p.slot = input.slot;
     p.wait = Math.max(p.wait, 12);
   }
-  p.reload.forEach((left, kind) => {
+  p.reload.forEach((left, slot) => {
     if (left === 0) return;
-    p.reload[kind] = left - 1;
-    if (left === 1) p.ammo[kind] = SUPPLIES[kind].amount;
+    p.reload[slot] = left - 1;
+    if (left === 1) p.ammo[slot] = SUPPLIES[slot].amount;
   });
 
-  const kind = p.slot as Slot;
+  const { slot } = p;
+  const kind = kindOf(w, slot);
   const supply = SUPPLIES[kind];
-  const wantsReload = on(Button.reload) && p.ammo[kind] < supply.amount;
-  if (p.reload[kind] === 0 && (wantsReload || p.ammo[kind] === 0)) {
-    p.reload[kind] = supply.reload;
+  const wantsReload = on(Button.reload) && p.ammo[slot] < supply.amount;
+  if (supply.reload > 0 && p.reload[slot] === 0 && (wantsReload || p.ammo[slot] === 0)) {
+    p.reload[slot] = supply.reload;
     events.push({ type: 'reload', who, kind });
   }
 
@@ -79,19 +81,19 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
     p.struck = false;
     p.wait = RULES.ruler.wait;
     p.shield = 0;
-    if (kind !== SHARPENER) p.reload[kind] = 0;
+    if (kind !== SHARPENER) p.reload[slot] = 0;
     events.push({ type: 'swing', who });
   }
   if (p.swing > 0) swingRuler(w, p, who, events);
 
-  if (on(Button.throw) && p.wait === 0 && p.reload[kind] === 0 && p.ammo[kind] > 0) {
-    p.ammo[kind]--;
+  if (on(Button.throw) && p.wait === 0 && p.reload[slot] === 0 && p.ammo[slot] > 0) {
+    p.ammo[slot]--;
     p.wait = supply.wait;
     p.shield = 0;
     const flat = along(supply.speed, cos(p.pitch));
     // It starts at the eye, so it goes where the cross points and never begins behind a wall.
     w.flying.push({
-      id: w.nextId++, kind, owner: who, x: p.x, y: p.y, z: eyeOf(p) - M / 16,
+      id: w.nextId++, kind, owner: who, x: p.x, y: p.y, z: eyeOf(p),
       vx: along(flat, cos(p.yaw)), vy: along(flat, sin(p.yaw)), vz: along(supply.speed, sin(p.pitch)),
       bounces: supply.bounces, life: supply.life, loose: false,
     });
@@ -101,18 +103,47 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
 
 const toward = (from: number, to: number) => (Math.abs(to - from) < 5 ? to : from + Math.trunc((to - from) / 5));
 
-function walk(w: World, p: Player, who: number, buttons: number) {
-  const ahead = (buttons & Button.forward ? 1 : 0) - (buttons & Button.back ? 1 : 0);
-  const side = (buttons & Button.right ? 1 : 0) - (buttons & Button.left ? 1 : 0);
+const STICK_SPEED = [0, 420, 730, 1024]; // out of 1024
+const SLIP = metres(0.03);
+const ROUND = metres(0.24);
+
+function walk(w: World, p: Player, who: number, { buttons, stick = 0 }: Input) {
   let speed: number = p.crouch > 4 ? RULES.crawl : RULES.walk;
-  if (ahead && side) speed = Math.trunc((speed * 724) / 1024);
-  const c = cos(p.yaw);
-  const s = sin(p.yaw);
-  p.vx = toward(p.vx, along(speed * ahead, c) - along(speed * side, s));
-  p.vy = toward(p.vy, along(speed * ahead, s) + along(speed * side, c));
+  let [toX, toY] = [0, 0];
+  if (stick > 0) {
+    // A thumb stick goes any way, and slower when it is not pushed all the way.
+    speed = Math.trunc((speed * STICK_SPEED[(stick >> 6) & 3]) / 1024);
+    const way = (p.yaw + (stick & 63) * 1024) & 65535;
+    [toX, toY] = [along(speed, cos(way)), along(speed, sin(way))];
+  } else {
+    const ahead = (buttons & Button.forward ? 1 : 0) - (buttons & Button.back ? 1 : 0);
+    const side = (buttons & Button.right ? 1 : 0) - (buttons & Button.left ? 1 : 0);
+    if (ahead && side) speed = Math.trunc((speed * 724) / 1024);
+    const [c, s] = [cos(p.yaw), sin(p.yaw)];
+    [toX, toY] = [along(speed * ahead, c) - along(speed * side, s), along(speed * ahead, s) + along(speed * side, c)];
+  }
+  p.vx = toward(p.vx, toX);
+  p.vy = toward(p.vy, toY);
   // One direction at a time, so you slide along furniture instead of sticking to it.
-  if (canStand(w, who, p.x + p.vx, p.y)) p.x += p.vx; else p.vx = 0;
-  if (canStand(w, who, p.x, p.y + p.vy)) p.y += p.vy; else p.vy = 0;
+  if (canStand(w, who, p.x + p.vx, p.y)) p.x += p.vx;
+  else if (!slipRound(w, p, who, p.vx, 0)) p.vx = 0;
+  if (canStand(w, who, p.x, p.y + p.vy)) p.y += p.vy;
+  else if (!slipRound(w, p, who, 0, p.vy)) p.vy = 0;
+}
+
+/** Walking into the corner of a desk, or into someone's shoulder, steers you round it instead of stopping you. */
+function slipRound(w: World, p: Player, who: number, vx: number, vy: number): boolean {
+  if (Math.abs(vx) + Math.abs(vy) < RULES.crawl) return false;
+  const on = SLIP * 2;
+  for (const side of [1, -1]) {
+    const [nearX, nearY] = vx !== 0 ? [0, side * SLIP] : [side * SLIP, 0];
+    const [farX, farY] = vx !== 0 ? [Math.sign(vx) * on, side * ROUND] : [side * ROUND, Math.sign(vy) * on];
+    if (!canStand(w, who, p.x + nearX, p.y + nearY) || !canStand(w, who, p.x + farX, p.y + farY)) continue;
+    p.x += nearX;
+    p.y += nearY;
+    return true;
+  }
+  return false;
 }
 
 const square = (n: number) => n * n;
@@ -135,8 +166,12 @@ function inFront(p: Player, x: number, y: number, reach: number) {
   const distance = dx * dx + dy * dy;
   if (distance > reach * reach) return false;
   const forward = (dx * cos(p.yaw) + dy * sin(p.yaw)) / 16384;
-  return forward > 0 && forward * forward * 2 > distance; // within 45 degrees
+  return forward > 0 && forward * forward * 4 > distance; // within 60 degrees
 }
+
+/** Nothing is in the way of someone's chest, or at least of their head. */
+const canReach = (w: World, x: number, y: number, z: number, o: Player) =>
+  clear(ROOMS[w.room], x, y, z, o.x, o.y, Math.trunc(heightOf(o) / 2)) || clear(ROOMS[w.room], x, y, z, o.x, o.y, heightOf(o) - metres(0.05));
 
 function swingRuler(w: World, p: Player, who: number, events: GameEvent[]) {
   const { damage, reach, push, batSpeed } = RULES.ruler;
@@ -154,7 +189,7 @@ function swingRuler(w: World, p: Player, who: number, events: GameEvent[]) {
   w.players.forEach((o, i) => {
     if (i === who || o.out > 0 || p.struck || !inFront(p, o.x, o.y, reach)) return;
     const chest = Math.trunc(heightOf(o) / 2);
-    if (!clear(ROOMS[w.room], p.x, p.y, eyeOf(p), o.x, o.y, chest)) return;
+    if (!canReach(w, p.x, p.y, eyeOf(p), o)) return;
     p.struck = true;
     o.vx += along(push, cos(p.yaw));
     o.vy += along(push, sin(p.yaw));
@@ -162,10 +197,12 @@ function swingRuler(w: World, p: Player, who: number, events: GameEvent[]) {
   });
 }
 
+const DUCK_ROOM = metres(0.02);
+
 function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
   const supply = SUPPLIES[f.kind];
   if (--f.life <= 0) {
-    if (f.kind === SHARPENER) burst(w, f, events);
+    if (RULES.burst[f.kind]) burst(w, f, events);
     else events.push({ type: 'land', kind: f.kind, x: f.x, y: f.y, z: f.z, axis: 2, id: f.id });
     return false;
   }
@@ -176,9 +213,10 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
       const speed = (['vx', 'vy', 'vz'] as const)[axis];
       const before = f[at];
       f[at] += Math.trunc((f[speed] * (part + 1)) / supply.parts) - Math.trunc((f[speed] * part) / supply.parts);
-      if (!solid(ROOMS[w.room], f.x, f.y, f.z, supply.radius)) continue;
+      if (!solid(ROOMS[w.room], f.x, f.y, f.z, supply.slim)) continue;
       f[at] = before;
       if (f.bounces <= 0) {
+        if (RULES.burst[f.kind]) { burst(w, f, events); return false; } // the flask breaks on whatever it touches
         events.push({ type: 'land', kind: f.kind, x: f.x, y: f.y, z: f.z, axis, id: f.id });
         return false;
       }
@@ -193,8 +231,11 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
       const p = w.players[i];
       if (p.out > 0 || (i === f.owner && !f.loose)) continue;
       const height = heightOf(p);
-      if (f.z > height + supply.radius || square(p.x - f.x) + square(p.y - f.y) > square(RULES.radius + supply.radius)) continue;
-      if (f.kind === SHARPENER) burst(w, f, events);
+      // A near miss counts, except on someone who is ducking: otherwise cover would not cover them.
+      const ducking = p.crouch > 4;
+      const size = supply.radius + (ducking ? 0 : RULES.kind);
+      if (f.z > height + (ducking ? DUCK_ROOM : size) || square(p.x - f.x) + square(p.y - f.y) > square(RULES.radius + size)) continue;
+      if (RULES.burst[f.kind]) burst(w, f, events);
       else {
         const head = f.z > height - RULES.headPart;
         const damage = head ? Math.trunc((supply.damage * 3) / 2) : supply.damage;
@@ -206,16 +247,17 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
   return true;
 }
 
-/** The sharpener pops open in a cloud of shavings. */
+/** A sharpener pops open, a duster goes up in chalk, or a flask breaks. */
 function burst(w: World, f: Flying, events: GameEvent[]) {
-  events.push({ type: 'burst', x: f.x, y: f.y, z: f.z });
+  const rings = RULES.burst[f.kind]!;
+  events.push({ type: 'burst', kind: f.kind, x: f.x, y: f.y, z: f.z });
   w.players.forEach((p, i) => {
     if (p.out > 0) return;
     const chest = Math.trunc(heightOf(p) / 2);
     const distance = square(p.x - f.x) + square(p.y - f.y) + square(chest - f.z);
-    const ring = RULES.burst.find((r) => distance < square(r.within));
-    if (!ring || !clear(ROOMS[w.room], f.x, f.y, f.z, p.x, p.y, chest)) return;
-    hurt(w, i, f.owner, i === f.owner ? ring.damage / 2 : ring.damage, SHARPENER, false, p.x, p.y, chest, events);
+    const ring = rings.find((r) => distance < square(r.within));
+    if (!ring || !canReach(w, f.x, f.y, f.z, p)) return;
+    hurt(w, i, f.owner, i === f.owner ? ring.damage / 2 : ring.damage, f.kind, false, p.x, p.y, chest, events);
   });
 }
 
@@ -231,7 +273,14 @@ function hurt(w: World, who: number, by: number, damage: number, how: Cause, hea
   p.vx = p.vy = p.swing = 0;
   if (who === by) p.score = Math.max(0, p.score - 1);
   else w.players[by].score++;
+  p.streak = 0;
   events.push({ type: 'out', who, by, how, x: p.x, y: p.y });
+  const other = w.players[by];
+  if (who === by || other.out > 0) return;
+  other.streak++;
+  if (other.streak % RULES.streak !== 0) return;
+  other.ammo[REWARD] = Math.min(SUPPLIES[ROOMS[w.room].reward].amount, other.ammo[REWARD] + 1);
+  events.push({ type: 'reward', who: by, kind: ROOMS[w.room].reward, streak: other.streak });
 }
 
 function comeBack(w: World, p: Player, who: number, events: GameEvent[]) {
@@ -246,7 +295,7 @@ function comeBack(w: World, p: Player, who: number, events: GameEvent[]) {
   }
   Object.assign(p, {
     x: best.x, y: best.y, vx: 0, vy: 0, yaw: best.yaw, pitch: 0, hp: RULES.hp, slot: PENCIL, wait: 0, swing: 0, crouch: 0,
-    shield: RULES.shieldTicks, ammo: SUPPLIES.map((k) => k.amount), reload: SUPPLIES.map(() => 0),
+    shield: RULES.shieldTicks, ammo: fullBelt(p.ammo[REWARD]), reload: Array<number>(SLOTS).fill(0), // an unused reward is kept
   });
   events.push({ type: 'back', who, x: p.x, y: p.y });
 }

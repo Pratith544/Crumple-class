@@ -3,7 +3,7 @@ import { M, TURN } from '../sim/maths';
 import { ROOMS } from '../sim/room';
 import type { GameEvent } from '../sim/step';
 import type { Member } from '../game/cast';
-import { ERASER, eyeOf, PAPER, PENCIL, RULES, SUPPLIES, TICKS, type Flying, type World } from '../sim/world';
+import { DUSTER, ERASER, eyeOf, FLASK, kindOf, PAPER, PENCIL, RULER, RULES, SUPPLIES, TICKS, type Flying, type World } from '../sim/world';
 import { Bits } from './bits';
 import { buildRoom, type Stage } from './classroom';
 import { Doodle } from './doodle';
@@ -44,6 +44,8 @@ export class View {
   private lunch = lunchbox();
   private last = { x: 0, y: 0, yaw: 0, pitch: 0 };
   private step = 0;
+  /** How fast you walk, smoothed, for the steps of the camera and the hands. */
+  private walking = 0;
   private shake = 0;
   private quality = 1.5;
   private slowFrames = 0;
@@ -61,6 +63,9 @@ export class View {
     this.camera.rotation.order = 'YXZ';
     this.resize();
   }
+
+  /** Half of what you can see from left to right, in degrees. */
+  get halfWidth() { return (Math.atan(Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect) * 180) / Math.PI; }
 
   /** Shows this map. A map is built the first time someone plays in it. */
   private goTo(place: number) {
@@ -133,13 +138,21 @@ export class View {
           break;
         }
         case 'bounce': this.bits.burst(...at!, 3, 0.9, 0.025, ['#ef8f9b', '#ffffff'], 0.5); break;
-        case 'burst': this.bits.burst(...at!, 70, 5, 0.09, ['#f1cd98', '#e6b877', '#f7b92b', '#e2452f'], 1.6); this.bits.puff(...at!, '#ffe3b0'); break;
+        case 'burst': {
+          const me = w.players[eyes];
+          const close = me ? Math.max(0, 1 - Math.hypot(me.x - e.x, me.y - e.y) / M / 7) : 0;
+          if (e.kind === DUSTER) { this.bits.cloud(...at!, ['#ffffff', '#f3f1ea', '#ffe9ee', '#e6f3ff'], 3.7); this.bits.burst(...at!, 80, 6, 0.05, ['#ffffff', '#ffd9e0', '#d8ecff', '#fff3b8'], 1.8); this.shake = Math.max(this.shake, close); }
+          else if (e.kind === FLASK) { this.bits.cloud(...at!, ['#8fdc4f', '#b7ef7c', '#6cc93a', '#e3ffb8'], 3.4); this.bits.burst(...at!, 46, 6, 0.06, ['#6fd03a', '#b7ef7c'], 1.6); this.bits.burst(...at!, 26, 7, 0.05, ['#e2f6f8', '#ffffff'], 1.3); this.shake = Math.max(this.shake, close); }
+          else { this.bits.burst(...at!, 70, 5, 0.09, ['#f1cd98', '#e6b877', '#f7b92b', '#e2452f'], 1.6); this.bits.puff(...at!, '#ffe3b0'); }
+          break;
+        }
+        case 'reward': { const p = w.players[e.who]; this.bits.burst(p.x / M, 1.9, p.y / M, 30, 2.6, 0.07, ['#ffc933', '#ffffff', '#ff8a3d'], 1.3); break; }
         case 'bat': this.bits.burst(...at!, 10, 2.4, 0.04, ['#ffe58a', '#ffffff'], 0.5); break;
         case 'hit':
           if (e.who !== eyes) this.bits.burst(...at!, e.head ? 14 : 7, 2, 0.06, ['#fffdf7', this.shirt(e.who)], 0.8);
           if (e.who !== e.by) {
             const from = w.players[e.by]; const to = w.players[e.who];
-            this.doodles[e.who].ouch(to.x - from.x, to.y - from.y, this.calm ? 0.3 : Math.min(1.25, 0.55 + e.damage / 60), e.how === 4, e.head || e.damage >= 30);
+            this.doodles[e.who].ouch(to.x - from.x, to.y - from.y, this.calm ? 0.3 : Math.min(1.25, 0.55 + e.damage / 60), e.how === RULER, e.head || e.damage >= 30);
             if (e.by === eyes || eyes < 0) this.noises.pop(...at!, e.how, e.head, to.out > 0);
           }
           if (e.who === eyes) this.shake = Math.min(1, this.shake + 0.5);
@@ -171,7 +184,7 @@ export class View {
     slide?.forEach((s, i) => { poses[i].x += s.x; poses[i].y += s.y; poses[i].yaw += s.yaw; });
     this.doodles.forEach((d, i) => {
       const p = w.players[i];
-      if (p) d.show(p, poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time, this.camera.position);
+      if (p) d.show(p, kindOf(w, p.slot), poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time, this.camera.position);
       else d.root.visible = false;
     });
 
@@ -191,6 +204,8 @@ export class View {
       m.visible = age > 0.5;
       m.lookAt(m.position.x - f.vx, m.position.y - f.vz, m.position.z - f.vy);
       if (f.kind !== PENCIL) { m.rotateX(-this.time * 13); m.rotateZ(this.time * 7); }
+      // The big ones leave a trail, so you have a moment to run
+      if ((f.kind === DUSTER || f.kind === FLASK) && age > 4 && Math.random() < seconds * 40) this.bits.burst(m.position.x, m.position.y, m.position.z, 2, 0.4, 0.045, f.kind === DUSTER ? ['#ffffff', '#e9edf0'] : ['#8fdc4f', '#d6ff9e'], 0.8);
     }
     for (const [id, a] of this.air) if (!seen.has(id)) { this.scene.remove(a.mesh); this.air.delete(id); }
 
@@ -199,7 +214,7 @@ export class View {
     const left = Math.max(0, RULES.matchTicks - w.tick) / TICKS;
     this.room.minuteHand.rotation.z = (left / 3600) * Math.PI * 2;
     this.room.secondHand.rotation.z = (Math.ceil(left) / 60) * Math.PI * 2;
-    this.bits.move(seconds);
+    this.bits.move(seconds, this.camera.position);
 
     const c = this.camera;
     const me = w.players[eyes];
@@ -215,7 +230,9 @@ export class View {
       const pose = poses[eyes];
       const yaw = look && me.out === 0 ? look.yaw : pose.yaw;
       const pitch = look && me.out === 0 ? look.pitch : pose.pitch;
-      const speed = seconds > 0 ? Math.hypot(pose.x - this.last.x, pose.y - this.last.y) / M / seconds / 4.6 : 0;
+      const now = seconds > 0 ? Math.min(1.2, Math.hypot(pose.x - this.last.x, pose.y - this.last.y) / M / seconds / 4.6) : 0;
+      this.walking += (now - this.walking) * (1 - Math.exp(-seconds * 10));
+      const speed = this.walking;
       this.step += Math.min(1.2, speed) * seconds * 9;
       this.shake = Math.max(0, this.shake - seconds * 4);
       const jolt = this.calm ? 0 : this.shake * 0.03;
@@ -223,13 +240,13 @@ export class View {
       const down = me.out > 0 ? Math.min(1, (RULES.outTicks - me.out) / 18) : 0;
       if (c.view) c.clearViewOffset();
       // A tall phone needs a taller view to see enough to the sides, and a very wide one needs less.
-      c.fov = c.aspect < 1 ? Math.min(88, (Math.atan(0.6 / c.aspect) * 360) / Math.PI) : c.aspect > 1.9 ? 62 : 72;
-      c.position.set(pose.x / M, mix(pose.eye / M, 0.22, down) + Math.abs(Math.sin(this.step)) * bob, pose.y / M);
+      c.fov = c.aspect < 1 ? Math.min(100, (Math.atan(0.65 / c.aspect) * 360) / Math.PI) : c.aspect > 1.9 ? 62 : 72;
+      c.position.set(pose.x / M, mix(pose.eye / M, 0.22, down) + (0.5 - 0.5 * Math.cos(this.step * 2)) * bob, pose.y / M);
       c.rotation.set(angle(pitch) * (1 - down) + down * 0.25 + (Math.random() - 0.5) * jolt, -angle(yaw) - Math.PI / 2, down * 0.7 + (Math.random() - 0.5) * jolt);
       if (me.out === 0) {
         this.hands.wear(this.cast[eyes]?.look ?? 0);
         const turnX = angle(((((yaw - this.last.yaw) % TURN) + TURN * 1.5) % TURN) - TURN / 2);
-        const shaving = this.hands.show(me, seconds, turnX, angle(pitch - this.last.pitch), Math.min(1.2, speed), this.calm);
+        const shaving = this.hands.show(me, kindOf(w, me.slot), seconds, turnX, angle(pitch - this.last.pitch), Math.min(1.2, speed), this.calm);
         if (shaving && Math.random() < seconds * 26) {
           const ahead = new THREE.Vector3(0, -0.12, -0.45).applyEuler(c.rotation).add(c.position);
           this.bits.burst(ahead.x, ahead.y, ahead.z, 2, 0.5, 0.022, ['#f1cd98', '#f7b92b'], 1.1);

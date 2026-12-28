@@ -8,10 +8,18 @@ const REACH = 52;
 export function Touch({ controls, onPause }: { controls: Controls; onPause: () => void }) {
   const stick = useRef<HTMLDivElement>(null);
   const walk = useRef<{ id: number; x: number; y: number } | null>(null);
-  const looks = useRef(new Map<number, { x: number; y: number }>());
+  const looks = useRef(new Map<number, { x: number; y: number; at: number }>());
+  const pads = useRef<HTMLDivElement>(null);
   const [ducking, setDucking] = useState(false);
 
   useEffect(() => () => controls.letGo(), [controls]);
+  // Stops the browser from using a finger for its own things: going back a page, zooming or selecting text.
+  useEffect(() => {
+    const stop = (e: TouchEvent) => { if (!(e.target as Element).closest('.pause')) e.preventDefault(); };
+    const el = pads.current!;
+    el.addEventListener('touchstart', stop, { passive: false });
+    return () => el.removeEventListener('touchstart', stop);
+  }, []);
 
   const place = (x: number, y: number, dx: number, dy: number, on: boolean) => {
     const s = stick.current!;
@@ -21,14 +29,14 @@ export function Touch({ controls, onPause }: { controls: Controls; onPause: () =
     (s.firstChild as HTMLElement).style.transform = `translate(${dx}px, ${dy}px)`;
   };
   const look = {
-    begin: (e: React.PointerEvent) => { looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); controls.looking = true; },
+    begin: (e: React.PointerEvent) => { looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp }); },
     move: (e: React.PointerEvent) => {
       const from = looks.current.get(e.pointerId);
       if (!from) return;
-      controls.drag(e.clientX - from.x, e.clientY - from.y);
-      looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      controls.drag(e.clientX - from.x, e.clientY - from.y, (e.timeStamp - from.at) / 1000);
+      looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp });
     },
-    end: (e: React.PointerEvent) => { looks.current.delete(e.pointerId); controls.looking = looks.current.size > 0; },
+    end: (e: React.PointerEvent) => { looks.current.delete(e.pointerId); },
   };
   const capture = (e: React.PointerEvent) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the finger has already lifted */ } };
 
@@ -40,13 +48,15 @@ export function Touch({ controls, onPause }: { controls: Controls; onPause: () =
   });
 
   return (
-    <div className="pads">
+    <div className="pads" ref={pads}>
       <div
         className="field"
         onPointerDown={(e) => {
           capture(e);
           const box = e.currentTarget.getBoundingClientRect();
-          if (e.clientX - box.left < box.width * 0.45 && !walk.current) {
+          if (e.clientX - box.left < box.width * 0.42) {
+            // A new thumb on the left always takes over, even if the phone never said that the last one was lifted.
+            looks.current.delete(e.pointerId);
             walk.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
             place(e.clientX - box.left, e.clientY - box.top, 0, 0, true);
           } else look.begin(e);
@@ -70,7 +80,7 @@ export function Touch({ controls, onPause }: { controls: Controls; onPause: () =
         <button className="throw" {...hold(Button.throw)}>Throw</button>
         <button className="slap" {...hold(Button.ruler)}>Ruler</button>
         <button className="again" {...hold(Button.reload)}>Reload</button>
-        <button className="duck" aria-pressed={ducking} onPointerDown={() => { controls.press(Button.crouch, !ducking); setDucking(!ducking); }}>{ducking ? 'Stand' : 'Duck'}</button>
+        <button className="duck" aria-pressed={ducking} onPointerDown={(e) => { capture(e); look.begin(e); controls.press(Button.crouch, !ducking); setDucking(!ducking); }} onPointerMove={look.move} onPointerUp={look.end} onPointerCancel={look.end}>{ducking ? 'Stand' : 'Duck'}</button>
       </div>
     </div>
   );

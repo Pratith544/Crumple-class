@@ -1,8 +1,8 @@
 /** Someone in a match. `look` picks the face, hair and shirt. */
 export interface Member { name: string; look: number; bot: boolean }
 
-export const LOOKS = 6;
-export const MOST = 6; // people and bots together
+export const LOOKS = 10;
+export const MOST = 10; // people and bots together
 
 /** Bots get names that also read well in "___ crumpled ___ with a ruler". */
 export const BOT_NAMES = [
@@ -36,7 +36,7 @@ export function castFor(people: { name: string; look: number }[], total: number)
   }
   while (cast.length < Math.min(MOST, total)) {
     const looks = Array.from({ length: LOOKS }, (_, i) => i).filter((l) => !cast.some((c) => c.look === l));
-    cast.push({ name: pick(BOT_NAMES.filter((n) => !cast.some((c) => c.name === n))), look: pick(looks.length ? looks : [0, 1, 2, 3, 4, 5]), bot: true });
+    cast.push({ name: pick(BOT_NAMES.filter((n) => !cast.some((c) => c.name === n))), look: looks.length ? pick(looks) : Math.floor(Math.random() * LOOKS), bot: true });
   }
   return cast;
 }

@@ -1,5 +1,5 @@
 import { metres } from './maths';
-import { SPAWNS } from './room';
+import { roomFor, ROOMS } from './room';
 
 export const TICKS = 60; // steps per second
 
@@ -46,7 +46,6 @@ export const SUPPLIES: Supply[] = [
 
 export const RULES = {
   matchTicks: 180 * TICKS,
-  winScore: 10,
   hp: 100,
   radius: metres(0.3),
   height: metres(1.62),
@@ -93,6 +92,8 @@ export interface Flying {
 }
 
 export interface World {
+  /** Which map: a place in ROOMS. */
+  room: number;
   tick: number; rng: number; nextId: number;
   players: Player[]; flying: Flying[];
   lunch: number; lunchIn: number;
@@ -100,9 +101,10 @@ export interface World {
 }
 
 export function createWorld(seed: number, players: number): World {
+  const room = roomFor(players);
   return {
-    tick: 0, rng: seed | 0, nextId: 1, flying: [], lunch: -1, lunchIn: RULES.lunchEvery, over: false, winner: -1,
-    players: SPAWNS.slice(0, players).map((s) => ({
+    room, tick: 0, rng: seed | 0, nextId: 1, flying: [], lunch: -1, lunchIn: RULES.lunchEvery, over: false, winner: -1,
+    players: ROOMS[room].spawns.slice(0, players).map((s) => ({
       x: s.x, y: s.y, vx: 0, vy: 0, yaw: s.yaw, pitch: 0, hp: RULES.hp, score: 0, slot: 0,
       ammo: SUPPLIES.map((k) => k.amount), reload: SUPPLIES.map(() => 0), wait: 0, swing: 0, struck: false, crouch: 0,
       out: 0, shield: RULES.shieldTicks,

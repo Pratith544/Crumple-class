@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { M, TURN } from '../sim/maths';
-import { LUNCH_SPOTS } from '../sim/room';
+import { ROOMS } from '../sim/room';
 import type { GameEvent } from '../sim/step';
 import type { Member } from '../game/cast';
 import { ERASER, eyeOf, PAPER, PENCIL, RULES, SUPPLIES, TICKS, type Flying, type World } from '../sim/world';
 import { Bits } from './bits';
-import { buildClassroom, type Classroom } from './classroom';
+import { buildRoom, type Stage } from './classroom';
 import { Doodle } from './doodle';
 import { Hands } from './hands';
 import { flying, lunchbox } from './items';
@@ -20,7 +20,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const mixAngle = (a: number, b: number, t: number) => a + (((((b - a) & 65535) + 32768) % 65536) - 32768) * t;
 
 /** While an online guess is being corrected, an id can briefly mean something else, so the owner and kind count too. */
-const keyOf = (f: Flying) => f.id * 64 + f.owner * 8 + f.kind;
+const keyOf = (f: Flying) => f.id * 256 + f.owner * 8 + f.kind;
 
 export const capture = (w: World): Moment => ({
   players: w.players.map((p) => ({ x: p.x, y: p.y, yaw: p.yaw, pitch: p.pitch, eye: eyeOf(p) })),
@@ -32,7 +32,9 @@ export class View {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
-  private room: Classroom;
+  private stages: (Stage | undefined)[] = [];
+  private room!: Stage;
+  private place = -1;
   private doodles: Doodle[] = [];
   private cast: Member[] = [];
   private hands = new Hands();
@@ -51,10 +53,8 @@ export class View {
   constructor(private canvas: HTMLCanvasElement, private calm: boolean) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
-    const phone = window.matchMedia('(pointer: coarse)').matches;
     this.renderer.autoClear = false;
-    this.room = buildClassroom(this.scene);
-    if (phone) this.room.sun.shadow.mapSize.set(1024, 1024);
+    this.scene.background = new THREE.Color('#a9dcf5');
     this.bits = new Bits(this.scene, calm);
     this.noises = new Noises(this.scene, calm);
     this.scene.add(this.lunch);
@@ -62,11 +62,28 @@ export class View {
     this.resize();
   }
 
+  /** Shows this map. A map is built the first time someone plays in it. */
+  private goTo(place: number) {
+    if (place === this.place) return;
+    if (this.room) this.scene.remove(this.room.root);
+    let stage = this.stages[place];
+    if (!stage) {
+      stage = this.stages[place] = buildRoom(ROOMS[place]);
+      if (window.matchMedia('(pointer: coarse)').matches) stage.sun.shadow.mapSize.set(1024, 1024);
+    }
+    this.room = stage;
+    this.place = place;
+    this.room.sun.shadow.autoUpdate = this.quality >= 0.9;
+    this.room.sun.shadow.needsUpdate = true;
+    this.bits.room = ROOMS[place];
+    this.scene.add(stage.root);
+  }
+
   /** Puts these classmates in the room. */
   setCast(cast: Member[]) {
     this.doodles.forEach((d) => { this.scene.remove(d.root); d.dispose(); });
     this.cast = cast;
-    this.doodles = cast.map((c) => new Doodle(c));
+    this.doodles = cast.map((c) => new Doodle(c, cast.length > 6));
     this.doodles.forEach((d) => this.scene.add(d.root));
   }
   rename(who: number, member: Member) { this.cast[who] = member; this.doodles[who]?.call(member); }
@@ -109,7 +126,7 @@ export class View {
       switch (e.type) {
         case 'throw': this.doodles[e.who].threw(); if (e.who === eyes) this.hands.threw(); break;
         case 'land': {
-          const f = [...this.air].find(([key, a]) => key >> 6 === e.id && a.kind === e.kind)?.[1].mesh;
+          const f = [...this.air].find(([key, a]) => key >> 8 === e.id && a.kind === e.kind)?.[1].mesh;
           if (e.kind === PAPER) { const v = f ? new THREE.Vector3(0, 0, 1).applyQuaternion(f.quaternion) : new THREE.Vector3(); this.bits.drop(...at!, e.axis === 0 ? -v.x : v.x, e.axis === 1 ? -v.z : v.z); }
           else if (e.kind === PENCIL && f) this.bits.stick(...at!, new THREE.Vector3(0, 0, -1).applyQuaternion(f.quaternion));
           else if (e.kind === ERASER) this.bits.burst(...at!, 5, 0.8, 0.03, ['#ef8f9b', '#fff']);
@@ -140,8 +157,10 @@ export class View {
    * `look` is your live mouse direction, so turning never waits for the next step.
    */
   draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number, slide?: { x: number; y: number; yaw: number }[]) {
+    this.goTo(w.room);
     this.pace(seconds);
     this.time += seconds;
+    this.room.move?.(this.time, this.calm);
     const poses = w.players.map((p, i): Pose => {
       const a = before.players[i];
       const jumped = !a || Math.abs(a.x - p.x) + Math.abs(a.y - p.y) > M;
@@ -176,7 +195,7 @@ export class View {
     for (const [id, a] of this.air) if (!seen.has(id)) { this.scene.remove(a.mesh); this.air.delete(id); }
 
     this.lunch.visible = w.lunch >= 0;
-    if (w.lunch >= 0) { const s = LUNCH_SPOTS[w.lunch]; this.lunch.position.set(s.x / M, 0.5 + Math.sin(this.time * 2.6) * 0.06, s.y / M); this.lunch.rotation.y = this.time * 1.4; }
+    if (w.lunch >= 0) { const s = ROOMS[w.room].lunch[w.lunch]; this.lunch.position.set(s.x / M, 0.5 + Math.sin(this.time * 2.6) * 0.06, s.y / M); this.lunch.rotation.y = this.time * 1.4; }
     const left = Math.max(0, RULES.matchTicks - w.tick) / TICKS;
     this.room.minuteHand.rotation.z = (left / 3600) * Math.PI * 2;
     this.room.secondHand.rotation.z = (Math.ceil(left) / 60) * Math.PI * 2;
@@ -187,8 +206,9 @@ export class View {
     if (!me) {
       const t = this.time * 0.1;
       c.fov = 58;
-      c.position.set(9 + Math.cos(t) * 6.6, 3.0, 6.7 + Math.sin(t) * 4.6);
-      c.lookAt(9 - Math.cos(t) * 1.5, 0.5, 6.7 - Math.sin(t) * 1.2);
+      const { width: W, depth: D, height: H } = ROOMS[w.room].size;
+      c.position.set(W * (0.5 + Math.cos(t) * 0.366), H * 0.83, D * (0.515 + Math.sin(t) * 0.354));
+      c.lookAt(W * (0.5 - Math.cos(t) * 0.083), 0.5, D * (0.515 - Math.sin(t) * 0.092));
       const width = this.canvas.clientWidth; const height = this.canvas.clientHeight;
       if (width > 860) c.setViewOffset(width, height, -width * 0.17, 0, width, height); else c.clearViewOffset();
     } else {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { M } from '../sim/maths';
-import { BOXES, ROOM_M } from '../sim/room';
+import { CLASSROOM, type Room } from '../sim/room';
 import { crumpled, materials } from './items';
 
 const SHOWN = 420;
@@ -8,9 +8,9 @@ const LITTER = 110;
 const LEADS = 90;
 
 /** The highest surface under a point: a desk top or the floor. */
-function ground(x: number, y: number, z: number) {
+function ground(room: Room, x: number, y: number, z: number) {
   let top = 0;
-  for (const b of BOXES) if (x * M > b.x0 && x * M < b.x1 && z * M > b.y0 && z * M < b.y1 && y >= b.h / M - 0.06) top = Math.max(top, b.h / M);
+  for (const b of room.boxes) if (x * M > b.x0 && x * M < b.x1 && z * M > b.y0 && z * M < b.y1 && y >= b.h / M - 0.06) top = Math.max(top, b.h / M);
   return top;
 }
 
@@ -19,6 +19,7 @@ interface Scrap { p: THREE.Vector3; v: THREE.Vector3; turn: number; resting: boo
 
 /** Paper scraps, shavings and the mess that builds up on the floor. Only for show. */
 export class Bits {
+  room = CLASSROOM;
   private bits: Bit[] = [];
   private mesh: THREE.InstancedMesh;
   private litter: THREE.InstancedMesh;
@@ -86,7 +87,7 @@ export class Bits {
       if (b.age > b.life) return;
       b.age += seconds;
       b.v.multiplyScalar(Math.exp(-2.6 * seconds)); b.v.y -= 5 * seconds; b.p.addScaledVector(b.v, seconds);
-      const low = ground(b.p.x, b.p.y + 0.05, b.p.z) + 0.012;
+      const low = ground(this.room, b.p.x, b.p.y + 0.05, b.p.z) + 0.012;
       if (b.p.y < low) { b.p.y = low; b.v.set(0, 0, 0); b.spin = 0; b.r.x = Math.PI / 2; }
       b.r.y += b.spin * seconds; b.r.x += b.spin * 0.7 * seconds;
       o.position.copy(b.p); o.rotation.copy(b.r);
@@ -99,8 +100,8 @@ export class Bits {
       if (s.resting) return;
       moved = true;
       s.v.y -= 9 * seconds; s.p.addScaledVector(s.v, seconds);
-      s.p.x = Math.max(0.1, Math.min(ROOM_M.width - 0.1, s.p.x)); s.p.z = Math.max(0.1, Math.min(ROOM_M.depth - 0.1, s.p.z));
-      const low = ground(s.p.x, s.p.y, s.p.z) + 0.075;
+      s.p.x = Math.max(0.1, Math.min(this.room.size.width - 0.1, s.p.x)); s.p.z = Math.max(0.1, Math.min(this.room.size.depth - 0.1, s.p.z));
+      const low = ground(this.room, s.p.x, s.p.y, s.p.z) + 0.075;
       if (s.p.y < low) { s.p.y = low; s.v.y = Math.abs(s.v.y) * 0.3; s.v.x *= 0.6; s.v.z *= 0.6; s.resting = s.v.length() < 0.25; }
       s.turn += Math.hypot(s.v.x, s.v.z) * seconds * 8;
       o.position.copy(s.p); o.rotation.set(s.turn, s.turn * 0.6, 0); o.scale.setScalar(1); o.updateMatrix(); this.litter.setMatrixAt(i, o.matrix);

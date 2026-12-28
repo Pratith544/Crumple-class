@@ -14,9 +14,9 @@ import { createWorld, fingerprint, type Input } from '../src/sim/world';
 import relay from '../api/ws.js';
 
 /** Plays a whole online match on a pretend network. `delay` gives the steps a message takes to arrive. */
-function online(seed: number, guests: number, delay: () => number) {
+function online(seed: number, guests: number, delay: () => number, total = 4) {
   const people = Array.from({ length: guests + 1 }, (_, i) => ({ name: `P${i}`, look: i }));
-  const cast = castFor(people, 4);
+  const cast = castFor(people, total);
   const host = new HostMatch(seed, cast, 'normal');
   const sides = Array.from({ length: guests }, (_, i) => ({ match: new GuestMatch(seed, cast.length, i + 1), brain: new Bot(seed + 90 + i, i + 1, 'normal'), owed: 0, last: [0, 0] }));
   const hostBrain = new Bot(seed + 80, 0, 'normal');
@@ -60,8 +60,9 @@ const uneven = (from: number, to: number) => { let n = 7; return () => { n = (n 
 
 describe('an online match', () => {
   it('is the same match for everyone, with a replay that proves it', () => {
-    for (const [seed, guests, delay] of [[1, 1, uneven(2, 2)], [2, 3, uneven(3, 6)], [3, 2, uneven(8, 14)], [4, 3, uneven(1, 20)]] as const) {
-      const { host, sides, late } = online(seed, guests, delay);
+    for (const [seed, guests, delay, total] of [[1, 1, uneven(2, 2), 4], [2, 3, uneven(3, 6), 4], [3, 2, uneven(8, 14), 4], [4, 3, uneven(1, 20), 4], [5, 9, uneven(2, 9), 10]] as const) {
+      const { host, sides, late } = online(seed, guests, delay, total);
+      expect(host.world.players).toHaveLength(total);
       expect(host.world.over).toBe(true);
       for (const s of sides) {
         expect(fingerprint(s.match.agreed)).toBe(fingerprint(host.world));
@@ -71,7 +72,7 @@ describe('an online match', () => {
       // Guests settle on being just early enough, so their presses nearly always count.
       expect(late).toBeLessThan(0.05);
     }
-  });
+  }, 60_000);
 
   it('shows a guest almost exactly where they really are', () => {
     const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 2);
@@ -134,9 +135,9 @@ describe('auto reload', () => {
 describe('names', () => {
   it('are different for everyone, and short', () => {
     for (let i = 0; i < 200; i++) {
-      const cast = castFor([{ name: 'Sam', look: 2 }, { name: 'Sam', look: 2 }], 6);
-      expect(new Set(cast.map((c) => c.name)).size).toBe(6);
-      expect(cast.map((c) => c.bot)).toEqual([false, false, true, true, true, true]);
+      const cast = castFor([{ name: 'Sam', look: 2 }, { name: 'Sam', look: 2 }], 10);
+      expect(new Set(cast.map((c) => c.name)).size).toBe(10);
+      expect(cast.filter((c) => c.bot)).toHaveLength(8);
     }
     expect(new Set(BOT_NAMES).size).toBe(BOT_NAMES.length);
     for (const n of BOT_NAMES) expect(n.length).toBeLessThanOrEqual(20);

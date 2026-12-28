@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 /** One for each look. */
-export const SHIRTS = ['#e2452f', '#2b7fd4', '#2f9e5b', '#8a4fc0', '#ef7f1a', '#12a39a'];
-const HAIR = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f', '#3a2418', '#6f7f8f'];
+export const SHIRTS = ['#e2452f', '#2b7fd4', '#2f9e5b', '#8a4fc0', '#ef7f1a', '#12a39a', '#dd4f97', '#86ad28', '#7a5236', '#3f4a78'];
+const HAIR = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f', '#3a2418', '#6f7f8f', '#edc33f', '#27233a', '#5a2f1b', '#c8794a'];
 /** Name tags: real people are one colour and bots another, whatever they are wearing. */
 export const TEAM = { person: { fill: '#ffc933', text: '#2b2d42' }, bot: { fill: '#5546c8', text: '#ffffff' } };
 export const INK = '#2b2d42';
@@ -42,6 +42,50 @@ export function floor() {
   t.repeat.set(18 / 3.2, 13 / 3.2);
   return t;
 }
+
+/** The lab's floor: big shiny squares. */
+export function tiles(width: number, depth: number) {
+  const t = paint(512, 512, (c, r) => {
+    for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) {
+      c.fillStyle = (x + y) % 2 ? '#c4ddd6' : '#f4efe0'; c.fillRect(x * 128, y * 128, 128, 128);
+      for (let k = 0; k < 14; k++) { c.fillStyle = `rgba(70,110,110,${0.04 + r() * 0.07})`; c.fillRect(x * 128 + r() * 122, y * 128 + r() * 122, 3 + r() * 5, 3 + r() * 4); }
+      c.strokeStyle = 'rgba(60,90,90,.22)'; c.lineWidth = 3; c.strokeRect(x * 128, y * 128, 128, 128);
+    }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(width / 4, depth / 4);
+  return t;
+}
+
+/** A whiteboard, left as the last lesson ended. */
+export const labBoard = () => paint(2048, 640, (c) => {
+  c.fillStyle = '#fbfdfd'; c.fillRect(0, 0, 2048, 640);
+  c.fillStyle = '#d23822'; c.font = `112px ${HAND}`; c.fillText('Do NOT touch the volcano', 80, 150);
+  c.fillStyle = '#2b7fd4'; c.font = `62px ${HAND}`; c.fillText('Today: why does paper fly?', 90, 260);
+  c.fillStyle = '#2f9e5b'; c.fillText('Tomorrow: who cleans this up?', 90, 350);
+  c.fillStyle = INK; c.fillText('paper + anger = science', 90, 540);
+  c.strokeStyle = INK; c.lineWidth = 7; c.lineCap = 'round'; c.lineJoin = 'round';
+  // How a paper ball travels, with a very surprised target
+  c.beginPath(); c.moveTo(1180, 560); c.lineTo(1960, 560); c.moveTo(1180, 560); c.lineTo(1180, 250); c.stroke();
+  c.setLineDash([16, 20]); c.beginPath(); c.moveTo(1200, 520); c.quadraticCurveTo(1520, 130, 1810, 440); c.stroke(); c.setLineDash([]);
+  c.beginPath(); c.arc(1510, 306, 26, 0, 7); c.moveTo(1494, 292); c.lineTo(1526, 318); c.moveTo(1520, 288); c.lineTo(1500, 326); c.stroke();
+  c.beginPath(); c.arc(1850, 450, 46, 0, 7); c.moveTo(1850, 496); c.lineTo(1850, 556); c.stroke(); c.beginPath(); c.arc(1834, 442, 6, 0, 7); c.arc(1866, 442, 6, 0, 7); c.arc(1850, 470, 11, 0, 7); c.stroke();
+  c.font = `46px ${HAND}`; c.fillText('ow?', 1900, 400);
+});
+
+/** A periodic table with elements that matter here. */
+export const periodic = () => paint(1024, 640, (c) => {
+  const tones = ['#f7c6bb', '#fbe08d', '#bfe3c6', '#bcdcf4', '#dccbf0'];
+  c.fillStyle = '#fffdf7'; c.fillRect(0, 0, 1024, 640); c.fillStyle = INK; c.font = `52px ${HAND}`; c.fillText('The elements (of a paper fight)', 170, 62);
+  const own = ['Pa', 'Pe', 'Er', 'Ru', 'Gl', 'Sn', 'Ow', 'Ha', 'Lu', 'Oo', 'Cr', 'Um', 'Pl', 'E', 'Bo', 'Nk', 'Ti', 'Ny'];
+  let n = 0;
+  for (let row = 0; row < 7; row++) for (let col = 0; col < 14; col++) {
+    if ((row === 0 && col > 0 && col < 13) || (row < 3 && row > 0 && col > 1 && col < 9)) continue;
+    const x = 32 + col * 69; const y = 90 + row * 76;
+    c.fillStyle = tones[(col * 2 + Math.floor(row / 2)) % 5]; c.fillRect(x, y, 65, 72); c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(x, y, 65, 72);
+    c.fillStyle = INK; c.font = `36px ${HAND}`; c.textAlign = 'center'; c.fillText(own[n % own.length], x + 33, y + 52); c.font = `16px ${HAND}`; c.textAlign = 'left'; c.fillText(String(++n), x + 5, y + 18);
+  }
+});
 
 export const wood = () => paint(256, 256, (c, r) => {
   c.fillStyle = '#e6b877'; c.fillRect(0, 0, 256, 256);
@@ -184,6 +228,23 @@ export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
     c.fillStyle = '#e6eef3'; for (const x of [86, 170]) { c.beginPath(); c.arc(x, 124, 24, 0, Math.PI); c.fill(); c.lineWidth = 9; c.beginPath(); c.moveTo(x - 28, 124); c.lineTo(x + 28, 124); c.stroke(); dot(x, 134, 8, INK); }
     c.lineWidth = 11; c.beginPath(); c.moveTo(128, 172); c.bezierCurveTo(108, 156, 84, 172, 74, 186); c.moveTo(128, 172); c.bezierCurveTo(148, 156, 172, 172, 182, 186); c.stroke();
     line(8, 110, 208, 128, 202, 148, 210);
+  } else if (who === 6) {
+    // Heart-shaped sunglasses
+    c.fillStyle = '#d8345f'; for (const x of [84, 172]) { c.beginPath(); c.moveTo(x, 156); c.bezierCurveTo(x - 62, 112, x - 34, 78, x, 104); c.bezierCurveTo(x + 34, 78, x + 62, 112, x, 156); c.fill(); c.lineWidth = 5; c.stroke(); }
+    line(7, 116, 118, 128, 110, 140, 118); line(10, 100, 188, 134, 214, 168, 182); dot(74, 112, 6, '#ffd0dc'); dot(162, 112, 6, '#ffd0dc');
+  } else if (who === 7) {
+    // Wide awake, with braces
+    dot(88, 122, 12, INK); dot(168, 122, 12, INK); line(10, 64, 92, 88, 76, 110, 90); line(10, 146, 90, 168, 76, 192, 92);
+    c.fillStyle = '#fff'; c.beginPath(); c.roundRect(82, 168, 92, 36, 14); c.fill(); c.lineWidth = 6; c.stroke(); c.strokeStyle = '#7f98a8'; c.lineWidth = 5; c.beginPath(); c.moveTo(88, 186); c.lineTo(168, 186); c.stroke(); for (let x = 98; x < 170; x += 15) { c.strokeRect(x - 4, 181, 8, 10); } c.strokeStyle = INK;
+  } else if (who === 8) {
+    // An eyepatch, for no medical reason
+    c.fillStyle = INK; c.beginPath(); c.ellipse(170, 122, 34, 28, 0, 0, 7); c.fill(); line(8, 0, 66, 90, 84, 146, 108); line(8, 196, 108, 230, 96, 256, 78);
+    dot(86, 124, 13, INK); dot(90, 119, 4, '#fff'); line(12, 60, 98, 84, 88, 108, 104); line(11, 92, 190, 130, 208, 172, 178); c.fillStyle = '#ffc933'; c.fillRect(140, 190, 16, 13);
+  } else if (who === 9) {
+    // Face paint: a cat
+    for (const x of [86, 170]) { c.fillStyle = '#8fd06a'; c.beginPath(); c.ellipse(x, 122, 24, 20, 0, 0, 7); c.fill(); c.lineWidth = 5; c.stroke(); c.fillStyle = INK; c.beginPath(); c.ellipse(x, 122, 6, 17, 0, 0, 7); c.fill(); }
+    c.fillStyle = '#ef6f7f'; c.beginPath(); c.moveTo(114, 158); c.lineTo(142, 158); c.lineTo(128, 174); c.fill(); line(8, 128, 174, 124, 200, 98, 192); line(8, 128, 174, 132, 200, 158, 192);
+    for (const dy of [0, 16]) { line(5, 70, 166 + dy, 40, 160 + dy, 12, 164 + dy * 1.6); line(5, 186, 166 + dy, 216, 160 + dy, 244, 164 + dy * 1.6); }
   } else {
     dot(88, 128, 12, INK); dot(168, 128, 17, INK); dot(173, 122, 5, '#fff'); line(12, 64, 100, 86, 104, 108, 114); line(12, 148, 92, 170, 76, 196, 88);
     line(10, 96, 188, 132, 200, 164, 176); for (let i = 0; i < 12; i++) { c.globalAlpha = 0.25; dot(58 + r() * 30, 178 + r() * 24, 9, INK); } c.globalAlpha = 1;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
 import { Session, type Note, type Status } from '../game/session';
+import { CLASSROOM } from '../sim/room';
 import { RULES, SUPPLIES } from '../sim/world';
 import { forgetInvite, Friends, invite, Lobby } from './Class';
 import { SupplyIcon } from './icons';
@@ -94,7 +95,7 @@ export function App() {
     <main className={touch ? `${phase} fingers` : phase}>
       <canvas ref={canvas} role="img" aria-label="A classroom seen in 3D" />
 
-      {status && (phase === 'play' || phase === 'replay') && <Hud status={status} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.slot = i; } : undefined} />}
+      {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.slot = i; } : undefined} />}
       {phase === 'play' && !paused && !status?.ended && touch && <Touch controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
       {phase === 'menu' && status && (
@@ -103,7 +104,7 @@ export function App() {
             : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>
-                <p>The teacher is out for three minutes. Crumple {RULES.winScore} classmates before the bell.</p>
+                <p>The teacher is out for three minutes. Crumple {CLASSROOM.win} classmates before the bell.</p>
                 <ProfileCard profile={profile} change={setProfile} />
                 <button className="main" onClick={start}>Play against bots</button>
                 <div className="choice" role="group" aria-label="How good the bots are">
@@ -132,7 +133,7 @@ export function App() {
       {phase === 'over' && status && (
         <Page>
           <h2>{status.winner < 0 ? 'It’s a tie' : status.winner === status.mine ? 'Top of the class' : `${cast[status.winner]?.name} wins`}</h2>
-          <ol className="marks">
+          <ol className={cast.length > 6 ? 'marks many' : 'marks'}>
             {status.scores.map((score, who) => ({ score, who })).sort((a, b) => b.score - a.score).map(({ score, who }) => (
               <li key={who}><Who member={cast[who]} />{who === status.mine && <em>you</em>}<span>{score}</span></li>
             ))}
@@ -217,14 +218,20 @@ function Keys({ touch }: { touch: boolean }) {
   );
 }
 
-function Hud({ status, replay, onChoose }: { status: Status; replay: boolean; onChoose?: (slot: number) => void }) {
+function Hud({ status, replay, small, onChoose }: { status: Status; small: boolean; replay: boolean; onChoose?: (slot: number) => void }) {
   const { me, eyes, cast } = status;
+  // With many players, a phone only has room for the leaders and you.
+  let rows = status.scores.map((_, i) => i);
+  if (rows.length > 6) {
+    rows.sort((a, b) => status.scores[b] - status.scores[a] || a - b);
+    if (small) rows = [...rows.slice(0, 4), ...rows.slice(4).filter((i) => i === eyes)];
+  }
   const time = Math.max(0, status.secondsLeft);
   const reloading = me ? me.reload[me.slot] : 0;
   return (
     <div className="hud">
       <ul className="register">
-        {status.scores.map((s, i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{s}</b></li>)}
+        {rows.map((i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{status.scores[i]}</b></li>)}
       </ul>
       <time className={time <= 15 ? 'low' : ''}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</time>
       <ul className="notes" aria-live="polite">{status.notes.map((n) => <li key={n.id}><Told note={n} cast={cast} /></li>)}</ul>

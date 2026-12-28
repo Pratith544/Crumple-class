@@ -117,7 +117,7 @@ button:disabled { opacity: 0.45; cursor: default; } a { color: #1c5fd0; }
 .looks { display: flex; align-items: center; gap: 2px; } .looks img { width: 72px; height: 72px; border-radius: 6px; } .looks button { padding: 0; width: 28px; min-height: 48px; border: 0; background: none; font-size: 28px; line-height: 1; } .looks button:hover { background: #eef6fb; }
 .join { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; } .join label { grid-column: 1 / -1; } .join input { text-transform: uppercase; letter-spacing: 0.12em; } .join input::placeholder { text-transform: none; letter-spacing: 0; font-weight: 400; color: #6b6e82; }
 .people { display: grid; gap: 4px; } .people li { display: flex; align-items: center; gap: 10px; } .people img { border-radius: 5px; } .people b { background: #ffc933; border-radius: 6px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people span { margin-left: auto; font-size: 14px; white-space: nowrap; }
-.bots { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; font-weight: 700; } .bots .choice button { padding-inline: 4px; } .copied { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.bots { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; font-weight: 700; } .stepper { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; text-align: center; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; background: #fff; } .stepper button { border: 0; border-radius: 0; font-size: 24px; line-height: 1; padding: 0; } .stepper output { font-size: 20px; font-variant-numeric: tabular-nums; } .copied { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 details summary { font-weight: 700; cursor: pointer; padding: 6px 0; } details .keys { padding-top: 4px; }
 @media (max-width: 480px) { .page { padding-left: 62px; } .looks button { width: 24px; } .looks img { width: 58px; height: 58px; } }
 @media (max-height: 480px) and (min-width: 560px) {
@@ -128,3 +128,5 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
 .fingers .notes li { max-width: min(380px, 62vw); padding: 2px 6px; } .fingers .notes .who { max-width: 124px; padding: 0 5px; font-size: 12px; } .fingers .notes .who svg { width: 13px; }
 @media (max-width: 480px) { main:not(.fingers) time { left: auto; right: 12px; transform: none; } main:not(.fingers) .notes { top: 190px; } }
 @media (orientation: portrait) { .fingers time { left: 61%; } }
+/* Up to ten people */
+.people { max-height: 232px; overflow-y: auto; } .marks.many li { padding: 1px 0; } .marks.many .who { font-size: 14px; } .marks.many { font-size: 17px; }

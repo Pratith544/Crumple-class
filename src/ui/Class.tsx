@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { BotLevel } from '../game/bot';
 import { MOST } from '../game/cast';
+import { ROOMS, roomFor } from '../sim/room';
 import { cleanCode, type RoomView } from '../net/room';
 import { portrait } from '../view/papers';
 
@@ -75,6 +76,7 @@ export function Lobby({ room, levels, setUp, start, leave }: {
   );
   const people = room.people.length;
   const bots = Math.max(0, room.total - people);
+  const map = ROOMS[roomFor(Math.max(people, room.total))];
   const host = room.people.find((p) => p.host)?.name ?? 'the host';
   return (
     <>
@@ -90,15 +92,16 @@ export function Lobby({ room, levels, setUp, start, leave }: {
           {copied && <p className="small copied" role="status">{copied}</p>}
           <div className="bots">
             <span id="bots">Bots</span>
-            <div className="choice" role="group" aria-labelledby="bots">
-              {Array.from({ length: MOST - people + 1 }, (_, n) => n).filter((n) => n + people >= 2).map((n) => (
-                <button key={n} aria-pressed={bots === n} onClick={() => setUp(room.level, people + n)}>{n}</button>
-              ))}
+            <div className="stepper" role="group" aria-labelledby="bots">
+              <button aria-label="One bot fewer" disabled={room.total <= Math.max(2, people)} onClick={() => setUp(room.level, room.total - 1)}>−</button>
+              <output aria-live="polite">{bots}</output>
+              <button aria-label="One bot more" disabled={room.total >= MOST} onClick={() => setUp(room.level, room.total + 1)}>+</button>
             </div>
           </div>
           {bots > 0 && <div className="choice" role="group" aria-label="How good the bots are">
             {levels.map((l) => <button key={l.id} aria-pressed={room.level === l.id} onClick={() => setUp(l.id, room.total)}>{l.name}</button>)}
           </div>}
+          <p className="small">{Math.max(people, room.total)} playing in the <b>{map.name.toLowerCase()}</b>, first to {map.win}.{map === ROOMS[0] ? ' With 7 or more, you move to the science lab.' : ''}</p>
           <button className="main" onClick={start}>Start the paper fight</button>
         </>
       ) : <p role="status">{room.playing ? 'A match is on. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}

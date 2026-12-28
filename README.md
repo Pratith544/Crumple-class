@@ -1,6 +1,6 @@
 # Crumple Class
 
-A silly first-person paper fight in a classroom, against bots or with up to five friends. TypeScript, React and Three.js.
+A silly first-person paper fight in a classroom, against bots or with up to nine friends. TypeScript, React and Three.js.
 
 Play it at https://crumple-class.vercel.app
 
@@ -17,7 +17,7 @@ You need Node.js 22 or newer.
 
 | Folder | What it does |
 | --- | --- |
-| `src/sim` | The rules. `world.ts` holds every number (damage, reload times, score to win), `room.ts` holds the furniture, `step.ts` moves the match on by 1/60 second, `replay.ts` records and checks. |
+| `src/sim` | The rules. `world.ts` holds every number (damage, reload times, score to win), `room.ts` holds the maps, `step.ts` moves the match on by 1/60 second, `replay.ts` records and checks. |
 | `src/game` | Bots, mouse and keyboard, sound, and `session.ts`, which runs a match. |
 | `src/view` | Everything 3D: classroom, characters, hands, paper mess. It reads the match and never changes it. |
 | `src/ui` | The React screens. |
@@ -40,8 +40,8 @@ After each match the game replays it in the background and compares the two once
 - Bot names: `src/game/cast.ts`
 - Name tag colours for people and bots, and shirt colours: top of `src/view/papers.ts`
 - When auto reload starts: `src/game/topup.ts`
-- Damage, reloads, match length, score to win: `SUPPLIES` and `RULES` in `src/sim/world.ts`
-- Desks and shelves: `THINGS` in `src/sim/room.ts`
+- Damage, reloads, match length: `SUPPLIES` and `RULES` in `src/sim/world.ts`
+- Maps, furniture and the score to win: `src/sim/room.ts`. Up to 6 players get the classroom, and 7 to 10 get the science lab.
 - How good the bots are: `src/game/bot.ts`
 
 ## How playing with friends works

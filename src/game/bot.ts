@@ -1,5 +1,5 @@
 import { below, M, nextRandom, TURN } from '../sim/maths';
-import { clear, LUNCH_SPOTS, ROOM, standable } from '../sim/room';
+import { clear, ROOMS, standable, type Room } from '../sim/room';
 import {
   Button, ERASER, eyeOf, heightOf, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Input, type Player, type World,
 } from '../sim/world';
@@ -14,10 +14,13 @@ const SKILL: Record<BotLevel, { error: number; notice: number; turn: number; eag
 };
 
 const CELL = M / 2;
-const COLS = Math.floor(ROOM.width / CELL);
-const ROWS = Math.floor(ROOM.depth / CELL);
 const middle = (i: number) => i * CELL + CELL / 2;
-const OPEN = Array.from({ length: COLS * ROWS }, (_, i) => standable(middle(i % COLS), middle(Math.floor(i / COLS)), RULES.radius + 1500));
+/** The floor of each room as a grid, with the squares a bot can stand on. */
+const GRIDS = ROOMS.map((room: Room) => {
+  const cols = Math.floor(room.width / CELL);
+  const rows = Math.floor(room.depth / CELL);
+  return { room, cols, rows, open: Array.from({ length: cols * rows }, (_, i) => standable(room, middle(i % cols), middle(Math.floor(i / cols)), RULES.radius + 1500)) };
+});
 const degrees = (d: number) => (d / 360) * TURN;
 
 /**
@@ -38,6 +41,7 @@ export class Bot {
   private started = false;
   private still = 0;
   private last = { x: 0, y: 0 };
+  private grid = GRIDS[0];
 
   constructor(seed: number, private me: number, private level: BotLevel) {
     this.rng = seed ^ 0x5bd1e995;
@@ -50,6 +54,7 @@ export class Bot {
   }
 
   think(w: World): Input {
+    this.grid = GRIDS[w.room];
     const p = w.players[this.me];
     if (p.out > 0 || !this.started) {
       this.started = true;
@@ -103,8 +108,8 @@ export class Bot {
     while (this.path.length > 1 && this.walkable(p, this.path[1])) this.path.shift();
     const next = this.path[0];
     if (next === undefined) return this.done(buttons);
-    const dx = middle(next % COLS) - p.x;
-    const dy = middle(Math.floor(next / COLS)) - p.y;
+    const dx = middle(next % this.grid.cols) - p.x;
+    const dy = middle(Math.floor(next / this.grid.cols)) - p.y;
     if (Math.hypot(dx, dy) < CELL / 2) this.path.shift();
     const off = this.turn(Math.atan2(dy, dx), 0, 5, false);
     if (off < degrees(50)) buttons |= Button.forward;
@@ -151,46 +156,47 @@ export class Bot {
     w.players.forEach((o, i) => {
       if (i === this.me || o.out > 0) return;
       const distance = Math.hypot(o.x - p.x, o.y - p.y);
-      if (distance < nearest && clear(p.x, p.y, eyeOf(p), o.x, o.y, heightOf(o) - M / 6)) [best, nearest] = [o, distance];
+      if (distance < nearest && clear(this.grid.room, p.x, p.y, eyeOf(p), o.x, o.y, heightOf(o) - M / 6)) [best, nearest] = [o, distance];
     });
     return best as Player | null;
   }
 
   private goal(w: World, p: Player) {
-    if (w.lunch >= 0 && p.hp < 65) return LUNCH_SPOTS[w.lunch];
+    if (w.lunch >= 0 && p.hp < 65) return this.grid.room.lunch[w.lunch];
     const others = w.players.filter((o, i) => i !== this.me && o.out === 0);
-    return others[Math.floor(this.roll() * others.length)] ?? LUNCH_SPOTS[Math.floor(this.roll() * LUNCH_SPOTS.length)];
+    return others[Math.floor(this.roll() * others.length)] ?? this.grid.room.lunch[Math.floor(this.roll() * this.grid.room.lunch.length)];
   }
 
   private walkable(p: Player, cell: number) {
-    const x = middle(cell % COLS);
-    const y = middle(Math.floor(cell / COLS));
+    const x = middle(cell % this.grid.cols);
+    const y = middle(Math.floor(cell / this.grid.cols));
     const steps = Math.ceil(Math.hypot(x - p.x, y - p.y) / (M / 5));
-    for (let i = 1; i <= steps; i++) if (!standable(p.x + ((x - p.x) * i) / steps, p.y + ((y - p.y) * i) / steps, RULES.radius + 600)) return false;
+    for (let i = 1; i <= steps; i++) if (!standable(this.grid.room, p.x + ((x - p.x) * i) / steps, p.y + ((y - p.y) * i) / steps, RULES.radius + 600)) return false;
     return true;
   }
 
   /** The shortest way across the room, one half-metre square at a time. */
   private route(p: Player, goal: { x: number; y: number }): number[] {
+    const { cols, rows, open } = this.grid;
     const cellAt = (x: number, y: number) => {
-      const col = Math.min(COLS - 1, Math.floor(x / CELL));
-      const row = Math.min(ROWS - 1, Math.floor(y / CELL));
+      const col = Math.min(cols - 1, Math.floor(x / CELL));
+      const row = Math.min(rows - 1, Math.floor(y / CELL));
       for (let ring = 0; ring < 4; ring++)
         for (let r = row - ring; r <= row + ring; r++)
           for (let c = col - ring; c <= col + ring; c++)
-            if (r >= 0 && c >= 0 && r < ROWS && c < COLS && OPEN[r * COLS + c]) return r * COLS + c;
-      return row * COLS + col;
+            if (r >= 0 && c >= 0 && r < rows && c < cols && open[r * cols + c]) return r * cols + c;
+      return row * cols + col;
     };
     const start = cellAt(p.x, p.y);
     const end = cellAt(goal.x, goal.y);
-    const from = new Int32Array(COLS * ROWS).fill(-1);
+    const from = new Int32Array(cols * rows).fill(-1);
     from[start] = start;
     const queue = [start];
     for (let i = 0; i < queue.length && from[end] < 0; i++) {
       const at = queue[i];
-      const col = at % COLS;
-      for (const next of [col > 0 ? at - 1 : -1, col < COLS - 1 ? at + 1 : -1, at - COLS, at + COLS])
-        if (next >= 0 && next < OPEN.length && OPEN[next] && from[next] < 0) { from[next] = at; queue.push(next); }
+      const col = at % cols;
+      for (const next of [col > 0 ? at - 1 : -1, col < cols - 1 ? at + 1 : -1, at - cols, at + cols])
+        if (next >= 0 && next < open.length && open[next] && from[next] < 0) { from[next] = at; queue.push(next); }
     }
     const path: number[] = [];
     for (let at = end; from[at] >= 0 && at !== start; at = from[at]) path.unshift(at);

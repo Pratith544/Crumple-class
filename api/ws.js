@@ -9,9 +9,10 @@ import { WebSocketServer } from 'ws';
  */
 const CLASS = /^[A-Z]{5}$/;
 const ID = /^[a-z0-9]{8}$/;
-const MOST_GUESTS = 5;
+const MOST_GUESTS = 9;
 const MOST_CLASSES = 500;
-const MESSAGES_A_SECOND = 400;
+const MESSAGES_A_SECOND = 200; // from one guest
+const FROM_A_HOST = 1500; // a host writes to every guest
 
 /** @type {Map<string, { host: import('ws').WebSocket, hostId: string, guests: Map<string, import('ws').WebSocket> }>} */
 const classes = new Map();
@@ -35,7 +36,8 @@ sockets.on('connection', (socket, request) => {
 
   let count = 0;
   const clock = setInterval(() => { count = 0; }, 1000);
-  const tooMany = () => { if (++count <= MESSAGES_A_SECOND) return false; socket.close(4029, 'too many messages'); return true; };
+  const most = asked.get('role') === 'host' ? FROM_A_HOST : MESSAGES_A_SECOND;
+  const tooMany = () => { if (++count <= most) return false; socket.close(4029, 'too many messages'); return true; };
   socket.on('error', () => {});
   socket.on('close', () => clearInterval(clock));
 

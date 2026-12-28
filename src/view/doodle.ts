@@ -13,7 +13,9 @@ function paperBox(w: number, h: number, d: number, m: THREE.Material | THREE.Mat
   const g = new THREE.BoxGeometry(w, h, d);
   const box = new THREE.Mesh(g, m);
   box.castShadow = true;
-  box.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), outline));
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(g), outline);
+  lines.name = 'outline';
+  box.add(lines);
   return box;
 }
 
@@ -48,12 +50,14 @@ export class Doodle {
   private stride = 0;
   private throwing = 0;
   private last = { x: 0, y: 0 };
+  private outlines: THREE.Object3D[] = [];
 
-  constructor(member: Member) {
+  /** In a crowd, small details are left out sooner, so that phones and older PCs keep up. */
+  constructor(member: Member, private crowd: boolean) {
     const who = member.look;
     const shirt = new THREE.MeshLambertMaterial({ map: crayon(SHIRTS[who], who % 2 === 1) });
     const paper = new THREE.MeshLambertMaterial({ map: plainPaper() });
-    const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f', '#55704a', '#8c4b5a'][who], false) });
+    const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f', '#55704a', '#8c4b5a', '#5b6fa8', '#6a5a7c', '#3c4a4f', '#a8664a'][who], false) });
     const mane = new THREE.MeshLambertMaterial({ map: hair(who) });
     this.faces = { calm: face(who), sore: face(who, true) };
     const skin = (this.skin = new THREE.MeshLambertMaterial({ map: this.faces.calm }));
@@ -87,6 +91,10 @@ export class Doodle {
       star.position.set(Math.cos((i * Math.PI) / 2) * 0.36, 0, Math.sin((i * Math.PI) / 2) * 0.36);
       this.stars.add(star);
     }
+    this.body.traverse((o) => { 
+      if (o.name === 'outline') this.outlines.push(o);
+      if (crowd && o instanceof THREE.Mesh && o.castShadow) { o.geometry.computeBoundingSphere(); o.castShadow = o.geometry.boundingSphere!.radius > 0.25; }
+    });
     this.lean.add(this.body);
     this.root.add(this.lean, this.stars, this.crumple, this.tag);
   }
@@ -116,6 +124,16 @@ export class Doodle {
     if (who === 2) { const cap = flat('#f2b632'); const top = paperBox(0.5, 0.13, 0.42, cap); top.position.y = 0.48; const brim = paperBox(0.42, 0.03, 0.2, cap); brim.position.set(0, 0.43, 0.29); this.head.add(top, brim); }
     if (who === 3) { add(0.12, 0.3, 0.12, 0.3, 0.2, -0.05, 0.3); add(0.12, 0.3, 0.12, -0.3, 0.2, -0.05, -0.3); }
     if (who === 4) for (let i = 0; i < 9; i++) add(0.15, 0.13, 0.15, -0.17 + (i % 3) * 0.17, 0.5 + (i % 2) * 0.05, -0.12 + Math.floor(i / 3) * 0.13, i * 0.5); // curls
+    if (who === 6) for (const side of [-1, 1]) { const bun = new THREE.Mesh(new THREE.IcosahedronGeometry(0.13, 0), m); bun.castShadow = true; bun.position.set(side * 0.19, 0.54, -0.04); this.head.add(bun); }
+    if (who === 7) { // a bobble hat
+      const wool = flat('#2b7fd4'); const hat = paperBox(0.5, 0.2, 0.42, wool); hat.position.y = 0.5; const rim = paperBox(0.53, 0.08, 0.45, flat('#ffffff')); rim.position.y = 0.42;
+      const bobble = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), flat('#ffffff')); bobble.position.y = 0.66; this.head.add(hat, rim, bobble);
+    }
+    if (who === 8) { // a pirate's headscarf
+      const cloth = flat('#c5304a'); const scarf = paperBox(0.5, 0.14, 0.42, cloth); scarf.position.y = 0.45; this.head.add(scarf);
+      for (const tilt of [0.3, 0.8]) { const end = paperBox(0.08, 0.24, 0.03, cloth); end.position.set(0.28, 0.32, -0.12); end.rotation.z = tilt; this.head.add(end); }
+    }
+    if (who === 9) for (const side of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 4), m); ear.castShadow = true; ear.position.set(side * 0.15, 0.55, 0.02); ear.rotation.set(0, Math.PI / 4, -side * 0.12); this.head.add(ear); }
     if (who === 5) { // a paper crown
       const gold = flat('#ffc933');
       const band = paperBox(0.5, 0.09, 0.42, gold); band.position.y = 0.47; this.head.add(band);
@@ -171,7 +189,11 @@ export class Doodle {
     this.tag.position.y = heightOf(p) / M + 0.22;
     this.label.health(p.hp);
     // Tags shrink less with distance than people do, so you can still read them across the room.
-    const size = 0.55 + 0.17 * Math.hypot(seenFrom.x - x, seenFrom.z - z);
+    const far = Math.hypot(seenFrom.x - x, seenFrom.z - z);
+    // Pencil outlines are too thin to see from far away, and leaving them out saves work with ten people in the room.
+    const near = far < (this.crowd ? 5.5 : 9);
+    if (this.outlines[0].visible !== near) for (const o of this.outlines) o.visible = near;
+    const size = 0.55 + 0.17 * far;
     this.tag.scale.set(size, size * (160 / 512), 1);
 
     const moved = Math.hypot(x - this.last.x, z - this.last.y);

@@ -1,5 +1,5 @@
 import { M, TURN } from '../sim/maths';
-import { clear } from '../sim/room';
+import { clear, ROOMS } from '../sim/room';
 import { eyeOf, heightOf, SUPPLIES, type World } from '../sim/world';
 
 // Steps since your last throw: under a second when nobody is about, two seconds when someone is in front of you.
@@ -20,6 +20,6 @@ export function shouldTopUp(w: World, me: number, sinceThrow: number): boolean {
     if (i === me || o.out > 0) return false;
     const way = (Math.atan2(o.y - p.y, o.x - p.x) / (2 * Math.PI)) * TURN;
     const off = Math.abs(((((way - p.yaw + TURN / 2) % TURN) + TURN) % TURN) - TURN / 2);
-    return off < AHEAD && clear(p.x, p.y, eyeOf(p), o.x, o.y, heightOf(o) - M / 6);
+    return off < AHEAD && clear(ROOMS[w.room], p.x, p.y, eyeOf(p), o.x, o.y, heightOf(o) - M / 6);
   });
 }

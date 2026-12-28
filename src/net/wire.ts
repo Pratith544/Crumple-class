@@ -1,7 +1,7 @@
 import { RULES, SUPPLIES, type Input } from '../sim/world';
 
 /** Raise this when the messages change, so that old and new versions of the game do not try to talk. */
-export const WIRE = 1;
+export const WIRE = 2;
 
 /** The first byte of a message says what it is. */
 export const Kind = { talk: 0, presses: 1, steps: 2 } as const;

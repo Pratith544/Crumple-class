@@ -179,7 +179,7 @@ export class Room {
     const no = (why: string) => { link.send(packTalk({ t: 'no', why })); };
     if (m.wire !== WIRE || m.rules !== RULES_VERSION) { no('Your game and the host’s are different versions. Reload the page on both.'); return; }
     const known = this.people.get(id);
-    if (!known && this.people.size + 1 >= MOST) { no('This class is full.'); return; }
+    if (!known && this.people.size + 1 >= MOST) { no(`This class is full. ${MOST} people can play together.`); return; }
     const person = known ?? { id, name: '', look: 0, links: [], place: 0, ping: 0, heard: Date.now() };
     person.name = cleanName(m.name) || 'Guest';
     person.look = cleanLook(m.look);
@@ -321,7 +321,7 @@ export class Room {
     const link: Link = { relayed: true, ready: false, heard: Date.now(), send: (bytes) => { if (socket.readyState === WebSocket.OPEN) socket.send(bytes); }, close: () => socket.close() };
     socket.onopen = () => { link.ready = true; link.heard = Date.now(); this.addToHost(link); this.hello(link); };
     socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); if (bytes.length > 0) this.hearHost(link, bytes); };
-    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) this.nobody |= 2; };
+    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) this.nobody |= 2; if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`); };
   }
 
   /** Once a second: say you are still here, notice who is not, and mend what has broken. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Bot, type BotLevel } from '../src/game/bot';
 import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
-import { LUNCH_SPOTS, ROOM, solid, SPAWNS, standable } from '../src/sim/room';
+import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
 import { step, type GameEvent } from '../src/sim/step';
 import { Button, createWorld, ERASER, fingerprint, IDLE, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Input } from '../src/sim/world';
 
@@ -58,20 +58,38 @@ describe('replays', () => {
   });
 });
 
-describe('the room', () => {
-  it('has clear spawn and lunch spots', () => {
-    for (const s of [...SPAWNS, ...LUNCH_SPOTS]) expect(standable(s.x, s.y, RULES.radius + metres(0.05))).toBe(true);
+describe('the rooms', () => {
+  it('are picked by the number of players', () => {
+    expect([2, 4, 6, 7, 10].map((n) => ROOMS[createWorld(1, n).room].name)).toEqual(['Classroom', 'Classroom', 'Classroom', 'Science lab', 'Science lab']);
+    expect(createWorld(1, 10).players).toHaveLength(10);
   });
-  it('is the same on both sides', () => {
-    for (let x = 0; x <= ROOM.width / 2; x += 9000) for (let y = 0; y < ROOM.depth; y += 9000)
-      expect(solid(x + 1, y + 1, metres(0.3), 0)).toBe(solid(ROOM.width - x - 1, y + 1, metres(0.3), 0));
+  it.each([CLASSROOM, LAB])('$name has clear places, all joined up', (room) => {
+    const places = [...room.spawns, ...room.lunch];
+    for (const s of places) expect(standable(room, s.x, s.y, RULES.radius + metres(0.05))).toBe(true);
+    // Walk everywhere from the first place, in steps of a quarter of a metre.
+    const cell = metres(0.25);
+    const key = (x: number, y: number) => `${Math.round(x / cell)},${Math.round(y / cell)}`;
+    const seen = new Set([key(room.spawns[0].x, room.spawns[0].y)]);
+    const queue = [...seen];
+    for (const at of queue) {
+      const [c, r] = at.split(',').map(Number);
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const next = `${c + dc},${r + dr}`;
+        if (!seen.has(next) && standable(room, (c + dc) * cell, (r + dr) * cell, RULES.radius)) { seen.add(next); queue.push(next); }
+      }
+    }
+    for (const s of places) expect(seen.has(key(s.x, s.y))).toBe(true);
   });
-  it('never lets anyone into furniture or walls, and keeps whole numbers', () => {
-    const w = createWorld(3, 4);
-    const bots = [0, 1, 2, 3].map((i) => new Bot(i, i, 'hard'));
+  it.each([CLASSROOM, LAB])('$name is the same on both sides', (room) => {
+    for (let x = 0; x <= room.width / 2; x += 9000) for (let y = 0; y < room.depth; y += 9000)
+      expect(solid(room, x + 1, y + 1, metres(0.3), 0)).toBe(solid(room, room.width - x - 1, y + 1, metres(0.3), 0));
+  });
+  it.each([4, 10])('never let %i players into furniture or walls, and keep whole numbers', (n) => {
+    const w = createWorld(3, n);
+    const bots = w.players.map((_, i) => new Bot(i, i, 'hard'));
     while (!w.over) {
       step(w, bots.map((b) => b.think(w)));
-      for (const p of w.players) expect(standable(p.x, p.y, RULES.radius) && Number.isInteger(p.x) && Number.isInteger(p.y)).toBe(true);
+      for (const p of w.players) expect(standable(ROOMS[w.room], p.x, p.y, RULES.radius) && Number.isInteger(p.x) && Number.isInteger(p.y)).toBe(true);
       for (const f of w.flying) expect([f.x, f.y, f.z, f.vx, f.vy, f.vz].every(Number.isInteger)).toBe(true);
     }
   });

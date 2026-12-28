@@ -1,5 +1,5 @@
 import { along, below, cos, M, nextRandom, sin } from './maths';
-import { clear, LUNCH_SPOTS, solid, SPAWNS, standable } from './room';
+import { clear, ROOMS, solid, standable } from './room';
 import {
   Button, eyeOf, heightOf, IDLE, PENCIL, RULER, RULES, SHARPENER, SUPPLIES, ERASER,
   type Cause, type Flying, type Input, type Player, type Slot, type World,
@@ -30,7 +30,7 @@ export function step(w: World, inputs: readonly Input[]): GameEvent[] {
   w.flying = w.flying.filter((f) => stepFlying(w, f, events));
   stepLunch(w, events);
   const top = Math.max(...w.players.map((p) => p.score));
-  if (top >= RULES.winScore || w.tick >= RULES.matchTicks) {
+  if (top >= ROOMS[w.room].win || w.tick >= RULES.matchTicks) {
     w.over = true;
     const leaders = w.players.flatMap((p, i) => (p.score === top ? [i] : []));
     w.winner = leaders.length === 1 ? leaders[0] : -1;
@@ -118,7 +118,7 @@ function walk(w: World, p: Player, who: number, buttons: number) {
 const square = (n: number) => n * n;
 
 function canStand(w: World, who: number, x: number, y: number) {
-  if (!standable(x, y, RULES.radius)) return false;
+  if (!standable(ROOMS[w.room], x, y, RULES.radius)) return false;
   const me = w.players[who];
   return !w.players.some((o, i) => {
     if (i === who || o.out > 0) return false;
@@ -154,7 +154,7 @@ function swingRuler(w: World, p: Player, who: number, events: GameEvent[]) {
   w.players.forEach((o, i) => {
     if (i === who || o.out > 0 || p.struck || !inFront(p, o.x, o.y, reach)) return;
     const chest = Math.trunc(heightOf(o) / 2);
-    if (!clear(p.x, p.y, eyeOf(p), o.x, o.y, chest)) return;
+    if (!clear(ROOMS[w.room], p.x, p.y, eyeOf(p), o.x, o.y, chest)) return;
     p.struck = true;
     o.vx += along(push, cos(p.yaw));
     o.vy += along(push, sin(p.yaw));
@@ -176,7 +176,7 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
       const speed = (['vx', 'vy', 'vz'] as const)[axis];
       const before = f[at];
       f[at] += Math.trunc((f[speed] * (part + 1)) / supply.parts) - Math.trunc((f[speed] * part) / supply.parts);
-      if (!solid(f.x, f.y, f.z, supply.radius)) continue;
+      if (!solid(ROOMS[w.room], f.x, f.y, f.z, supply.radius)) continue;
       f[at] = before;
       if (f.bounces <= 0) {
         events.push({ type: 'land', kind: f.kind, x: f.x, y: f.y, z: f.z, axis, id: f.id });
@@ -214,7 +214,7 @@ function burst(w: World, f: Flying, events: GameEvent[]) {
     const chest = Math.trunc(heightOf(p) / 2);
     const distance = square(p.x - f.x) + square(p.y - f.y) + square(chest - f.z);
     const ring = RULES.burst.find((r) => distance < square(r.within));
-    if (!ring || !clear(f.x, f.y, f.z, p.x, p.y, chest)) return;
+    if (!ring || !clear(ROOMS[w.room], f.x, f.y, f.z, p.x, p.y, chest)) return;
     hurt(w, i, f.owner, i === f.owner ? ring.damage / 2 : ring.damage, SHARPENER, false, p.x, p.y, chest, events);
   });
 }
@@ -236,9 +236,10 @@ function hurt(w: World, who: number, by: number, damage: number, how: Cause, hea
 
 function comeBack(w: World, p: Player, who: number, events: GameEvent[]) {
   // Return as far as possible from everyone else.
-  let best = SPAWNS[0];
+  const { spawns } = ROOMS[w.room];
+  let best = spawns[0];
   let most = -1;
-  for (const s of SPAWNS) {
+  for (const s of spawns) {
     let nearest = Number.MAX_SAFE_INTEGER;
     w.players.forEach((o, i) => { if (i !== who && o.out === 0) nearest = Math.min(nearest, square(o.x - s.x) + square(o.y - s.y)); });
     if (nearest > most) [best, most] = [s, nearest];
@@ -255,10 +256,10 @@ function stepLunch(w: World, events: GameEvent[]) {
     if (--w.lunchIn > 0) return;
     const [value, state] = nextRandom(w.rng);
     w.rng = state;
-    w.lunch = below(value, LUNCH_SPOTS.length);
+    w.lunch = below(value, ROOMS[w.room].lunch.length);
     return;
   }
-  const spot = LUNCH_SPOTS[w.lunch];
+  const spot = ROOMS[w.room].lunch[w.lunch];
   const who = w.players.findIndex((p) => p.out === 0 && p.hp < RULES.hp && square(p.x - spot.x) + square(p.y - spot.y) < square(RULES.radius * 2));
   if (who < 0) return;
   w.players[who].hp = Math.min(RULES.hp, w.players[who].hp + RULES.lunchHeals);

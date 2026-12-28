@@ -61,6 +61,15 @@ export class Sound {
     }
   }
 
+  /** Drums and a rising call, louder and higher the closer you are to a reward. */
+  cheer(count: number) {
+    if (!this.ready || count < 3 || count > 4) return;
+    for (let i = 0; i < count - 1; i++) { this.tone(120, 48, 0.16, 0.26, 'sine', 0.12 + i * 0.11); this.hiss(0.05, 0.1, 1800, 700, 0.12 + i * 0.11); }
+    const at = 0.12 + (count - 1) * 0.11;
+    for (const f of count === 4 ? [440, 554, 659, 880] : [392, 494, 587]) this.tone(f * 0.94, f, 0.42, 0.05, 'sawtooth', at);
+    this.hiss(0.35, 0.09, 900, 5200, at);
+  }
+
   /** The school bell, for the start and the end. */
   bell(length = 0.9) {
     if (!this.ready) return;

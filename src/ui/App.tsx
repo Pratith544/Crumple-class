@@ -4,6 +4,7 @@ import type { Member } from '../game/cast';
 import { Session, type Note, type Status } from '../game/session';
 import { CLASSROOM } from '../sim/room';
 import { REWARD, RULES, SUPPLIES } from '../sim/world';
+import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby } from './Class';
 import { SupplyIcon } from './icons';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
@@ -261,7 +262,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
           </ul>
         </>
       )}
-      {status.earned > 0 && me && me.ammo[REWARD] > 0 && me.out === 0 && !replay && <div key={`e${status.earned}`} className="earned" role="status"><SupplyIcon kind={status.reward} /><div><strong>{RULES.streak} in a row!</strong><span>{small ? 'Tap the last card' : 'Press 5'} to throw {WITH[status.reward]}</span></div></div>}
+      {me && me.out === 0 && !replay && (status.cheer.count < RULES.streak || me.ammo[REWARD] > 0) && cast[eyes] && <Cheer cheer={status.cheer} member={cast[eyes]} reward={status.reward} small={small} />}
       {status.taken > 0 && me && <div key={status.taken} className="ouch" aria-hidden="true"><i style={{ rotate: `${status.hurtFrom}deg` }} /></div>}
       {status.near.left && <svg className="near left" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your left"><path d="M19 5 6 20l13 15" /></svg>}
       {status.near.right && <svg className="near right" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your right"><path d="m5 5 13 15L5 35" /></svg>}
@@ -269,6 +270,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
         <div className="outed">
           <strong>{status.lastOut.by === eyes ? 'You crumpled yourself' : `Crumpled by ${cast[status.lastOut.by]?.name}`}</strong>
           <span>with {WITH[status.lastOut.how]}. Unfolding in {me.out}</span>
+          {status.lostStreak >= 2 && <em>You had {status.lostStreak} in a row. Getting crumpled starts it again, so stay sneaky!</em>}
         </div>
       )}
       {status.waiting ? <p className="hint" role="status">Waiting for the host…</p> : status.loose && !status.ended && <p className="hint">Click to look around with your mouse</p>}

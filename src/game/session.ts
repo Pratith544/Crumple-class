@@ -29,9 +29,12 @@ export interface Status {
   mine: number;
   eyes: number;
   me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean; streak: number } | null;
-  /** What a streak earns in this room, and a count that goes up each time you earn one. */
+  /** What a streak earns in this room. */
   reward: number;
-  earned: number;
+  /** Goes up in `id` with each classmate you crumple. `count` is how many in a row, starting again after each reward. */
+  cheer: { id: number; count: number };
+  /** How long your streak was when you were last crumpled. */
+  lostStreak: number;
   notes: Note[];
   /** Counts up with every hit you take, so the screen can react to each one. */
   taken: number;
@@ -87,7 +90,9 @@ export class Session {
   private taken = 0;
   private hurtFrom = 0;
   private redCross = false;
-  private earned = 0;
+  private cheer = { id: 0, count: 0 };
+  private lostStreak = 0;
+  private inARow = 0;
   private lastOut: Status['lastOut'] = null;
   private finished = 0;
   private sent = '';
@@ -134,7 +139,7 @@ export class Session {
     this.world = world;
     this.before = capture(this.world);
     if (cast !== this.cast) { this.cast = cast; this.view.setCast(cast); }
-    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, earned: 0, lastOut: null, speed: 1, quiet: 0 });
+    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, cheer: { id: 0, count: 0 }, lostStreak: 0, inARow: 0, lastOut: null, speed: 1, quiet: 0 });
     this.view.clear();
   }
 
@@ -364,10 +369,15 @@ export class Session {
         this.hurtFrom = e.by === e.who ? 180 : Math.round(this.side(w, e.by));
       }
       if (e.type === 'reward') {
-        if (e.who === this.eyes) this.earned++;
         this.notes = [...this.notes, { id: ++this.noteId, by: e.who, who: e.who, how: e.kind, at: w.tick, streak: e.streak }].slice(-4);
       }
       if (e.type !== 'out') continue;
+      if (e.who === this.eyes) { this.lostStreak = this.inARow; this.inARow = 0; }
+      else if (e.by === this.eyes && w.players[e.by].out === 0) {
+        this.inARow++;
+        this.cheer = { id: this.cheer.id + 1, count: ((this.inARow - 1) % RULES.streak) + 1 };
+        if (this.phase === 'play') this.sound.cheer(this.cheer.count);
+      }
       this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick, streak: 0 }].slice(-4);
       if (e.who === this.eyes) this.lastOut = { by: e.by, how: e.how };
     }
@@ -418,7 +428,7 @@ export class Session {
         hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak,
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / Math.max(1, SUPPLIES[i].reload)) * 24) / 24 : 0)),
       } : null,
-      reward: kindOf(w, REWARD), earned: this.earned, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
+      reward: kindOf(w, REWARD), cheer: this.cheer, lostStreak: this.lostStreak, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
       winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
       waiting: guest?.waiting ?? false,

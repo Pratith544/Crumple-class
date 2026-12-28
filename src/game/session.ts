@@ -407,7 +407,7 @@ export class Session {
       this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick, streak: 0 }].slice(-4);
       if (e.who === this.eyes) this.lastOut = { by: e.by, how: e.how };
     }
-    if (this.notes.length && w.tick - this.notes[0].at > 5 * TICKS) this.notes = this.notes.slice(1);
+    if (this.notes.length && w.tick - this.notes[0].at > 4 * TICKS) this.notes = this.notes.slice(1);
   }
 
   /** Which way someone is, in degrees from where you look. Right is positive. */

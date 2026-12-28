@@ -15,7 +15,7 @@ import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
 const SPEEDS = [0.5, 1, 2];
-const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a fountain pen', 'a duster', 'a conical flask', 'a ruler'];
+const WITH = ['a pencil', 'a paper ball', 'an eraser', 'an ink pen', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
 function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
@@ -234,6 +234,8 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
     rows.sort((a, b) => status.scores[b] - status.scores[a] || a - b);
     if (small) rows = [...rows.slice(0, 4), ...rows.slice(4).filter((i) => i === eyes)];
   }
+  // A phone has no room for news about everyone: only who you crumpled, or a reward somebody earned, one at a time.
+  const news = small ? status.notes.filter((n) => n.streak > 0 || (n.by === eyes && n.who !== eyes)).slice(-1) : status.notes;
   const time = Math.max(0, status.secondsLeft);
   const reloading = me ? me.reload[me.slot] : 0;
   return (
@@ -244,7 +246,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
         {rows.map((i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{status.scores[i]}</b></li>)}
       </ul>
       <time className={time <= 15 ? 'low' : ''}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</time>
-      <ul className="notes" aria-live="polite">{status.notes.map((n) => <li key={n.id}><Told note={n} cast={cast} /></li>)}</ul>
+      <ul className="notes" aria-live="polite">{news.map((n) => <li key={n.id}><Told note={n} cast={cast} you={eyes} /></li>)}</ul>
 
       {me && me.out === 0 && (
         <>
@@ -287,7 +289,10 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
   );
 }
 
-function Told({ note: { by, who, how, streak }, cast }: { note: Note; cast: Member[] }) {
-  if (streak > 0) return <><Who member={cast[who]} /> crumpled {streak} in a row and has {WITH[how]}!</>;
-  return by === who ? <><Who member={cast[who]} /> got caught by their own {WITH[how].split(' ').slice(1).join(' ')}</> : <><Who member={cast[by]} /> crumpled <Who member={cast[who]} /> with {WITH[how]}</>;
+/** Who crumpled whom, in one short line: a name, what they used, and the other name. */
+function Told({ note: { by, who, how, streak }, cast, you }: { note: Note; cast: Member[]; you: number }) {
+  const name = (i: number) => <Who member={cast[i] && (i === you ? { ...cast[i], name: 'You' } : cast[i])} />;
+  const using = <span className="using" role="img" aria-label={streak > 0 ? `got ${WITH[how]}` : `crumpled with ${WITH[how]}`}><SupplyIcon kind={how} /></span>;
+  if (streak > 0) return <>{name(who)}<b>{streak} in a row</b>{using}</>;
+  return by === who ? <>{name(who)}{using}<b>Oops!</b></> : <>{name(by)}{using}{name(who)}</>;
 }

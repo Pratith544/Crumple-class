@@ -40,7 +40,8 @@ main.play .page { left: 50%; transform: translate(-50%, -50%) rotate(-0.8deg); }
 .register li { display: grid; grid-template-columns: 1fr 22px; gap: 8px; align-items: center; padding: 2px 6px; border-radius: 6px; } .register b { text-align: right; font-variant-numeric: tabular-nums; }
 .register .mine { outline: 2px solid var(--ink); }
 time { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font: 40px/1 Schoolbell, cursive; background: #2c5a49; color: #fff; border: 4px solid #b87a3d; border-radius: 6px; padding: 7px 16px 4px; min-width: 104px; text-align: center; } time.low { color: #ffb3a4; }
-.notes { position: absolute; top: 14px; right: 14px; display: grid; gap: 4px; justify-items: end; font-size: 15px; } .notes li { background: var(--paper); border-radius: 6px; padding: 3px 8px; max-width: min(460px, 46vw, calc(50vw - 74px)); text-align: right; }
+.notes { position: absolute; top: 14px; right: 14px; display: grid; gap: 4px; justify-items: end; font-size: 14px; pointer-events: none; } .notes li { display: flex; align-items: center; gap: 5px; max-width: min(340px, calc(50vw - 74px)); padding: 3px 5px; border-radius: 6px; background: #fffef9cc; animation: told 4s forwards; } .notes b { white-space: nowrap; } .notes .who { min-width: 0; max-width: 150px; padding: 0 6px; font-size: 13px; }
+.using { flex: none; display: grid; } .using svg { display: block; width: 20px; height: 20px; } @keyframes told { 0% { opacity: 0; } 4%, 82% { opacity: 1; } 100% { opacity: 0; } }
 .cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; background: linear-gradient(#fff, #fff) center / 3px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 3px no-repeat; filter: drop-shadow(0 0 1.5px #000c); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 35% 35%, 35% 65%, 65% 65%, 65% 35%, 35% 35%); }
 .reload { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); min-width: 200px; text-align: center; background: var(--paper); border-radius: 6px; padding: 3px 12px 8px; font-weight: 700; font-size: 15px; } .reload i { display: block; height: 5px; border-radius: 3px; background: var(--ink); }
 .health { position: absolute; left: 18px; bottom: 18px; width: 270px; height: 44px; border-radius: 8px; background: var(--paper); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 9px; box-shadow: 0 4px 12px -4px #20304a70; }
@@ -82,7 +83,8 @@ main.replay .health, main.replay .supplies, main.replay .reload { bottom: 98px; 
 .thumb .slap { right: 106px; bottom: 0; } .thumb .again { right: 84px; bottom: 78px; } .thumb .duck { right: 4px; bottom: 106px; }
 .fingers .register { left: var(--l); top: var(--t); font-size: 13px; padding: 3px 2px; } .fingers .register li { grid-template-columns: 1fr 16px; gap: 5px; padding: 1px 4px; } .fingers .register .who { max-width: 116px; }
 .fingers time { top: var(--t); font-size: 30px; min-width: 84px; padding: 6px 10px 2px; border-width: 3px; }
-.fingers .notes { top: calc(var(--t) + 56px); right: var(--r); font-size: 13px; } .fingers .notes li:not(:nth-last-child(-n + 2)) { display: none; }
+/* One line between the clock and the pause button, so it never covers the class. */
+.fingers .notes { top: calc(var(--t) + 9px); right: calc(var(--r) + 56px); } .fingers .notes li { max-width: calc(50vw - var(--r) - 106px); padding: 2px 4px; animation-duration: 2.6s; } .fingers .notes .who { padding: 0 5px; font-size: 12px; } .fingers .notes .who svg { width: 13px; } .fingers .notes b { font-size: 12px; } .fingers .using svg { width: 17px; height: 17px; }
 .fingers .supplies { left: 50%; right: auto; bottom: var(--b); transform: translateX(-50%); gap: 5px; } .fingers .supplies li { width: 54px; height: 56px; pointer-events: auto; }
 .fingers .supplies span, .fingers .supplies kbd { display: none; } .fingers .supplies svg { width: 34px; justify-self: start; } .fingers .supplies .chosen { translate: 0 -4px; }
 .fingers .health { left: 50%; bottom: calc(var(--b) + 64px); transform: translateX(-50%); width: 231px; height: 26px; padding: 0 8px 0 6px; gap: 5px; } .fingers .health svg { width: 18px; } .fingers .health div { height: 14px; border-width: 2px; } .fingers .health b { font-size: 14px; min-width: 24px; }
@@ -92,7 +94,7 @@ main.fingers.replay .supplies, main.fingers.replay .health, main.fingers.replay 
 .fingers .outed { padding: 10px 20px; width: max-content; max-width: 92%; } .fingers .outed strong { font-size: 32px; }
 
 @media (orientation: portrait) {
-  .fingers .notes { top: calc(var(--t) + 142px); }
+  .fingers .notes { top: calc(var(--t) + 56px); right: var(--r); } .fingers .notes li { max-width: 62vw; }
   .fingers .thumb { bottom: calc(var(--b) + 104px); } .fingers .stick { top: calc(100% - var(--b) - 176px); }
   .fingers .player { left: 8px; right: 8px; } .fingers .player .choice { flex: 1; }
 }
@@ -125,7 +127,6 @@ details summary { font-weight: 700; cursor: pointer; padding: 6px 0; } details .
 }
 .settings .toggles { grid-column: 1 / -1; display: flex; gap: 8px; } .toggles button { flex: 1; padding-inline: 8px; }
 main.failed .keys div { grid-template-columns: 170px 1fr; }
-.fingers .notes li { max-width: min(380px, 62vw); padding: 2px 6px; } .fingers .notes .who { max-width: 124px; padding: 0 5px; font-size: 12px; } .fingers .notes .who svg { width: 13px; }
 @media (max-width: 480px) { main:not(.fingers) time { left: auto; right: 12px; transform: none; } main:not(.fingers) .notes { top: 190px; } }
 @media (orientation: portrait) { .fingers time { left: 61%; } }
 /* Up to ten people */
@@ -179,3 +180,11 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
 .inked svg { position: absolute; width: 30vmin; fill: #23306e; animation: inked 2.2s ease-in forwards; } .inked svg:nth-child(1) { left: 9%; top: 16%; } .inked svg:nth-child(2) { right: 13%; top: 9%; width: 38vmin; rotate: 80deg; } .inked svg:nth-child(3) { left: 24%; bottom: 7%; width: 22vmin; rotate: 200deg; } .inked svg:nth-child(4) { right: 27%; bottom: 16%; width: 17vmin; rotate: 140deg; }
 @keyframes inked { 0% { transform: scale(0.3); opacity: 1; } 5% { transform: scale(1.1); } 9% { transform: scale(1); } 45% { opacity: 0.92; transform: translateY(1vh); } 100% { opacity: 0; transform: translateY(5vh) scaleY(1.12); } }
 @media (max-width: 1180px) { main:not(.fingers) .reload { bottom: 124px; } }
+@media (max-width: 820px) { main:not(.fingers) .notes li { max-width: min(340px, calc(100vw - 28px)); } }
+/* A phone on its side with the browser's bars showing: about 300 pixels high. */
+@media (max-height: 480px) and (min-width: 560px) { main .page { align-content: safe center; } }
+@media (max-height: 340px) and (min-width: 560px) {
+  main .page { padding-block: 8px; gap: 5px 26px; } .page h1 { font-size: 32px; } .page h2 { font-size: 30px; } .page .marks > h3 { display: none; }
+  .marks.many { font-size: 14px; } .marks.many li { padding: 0; } .marks.many .who { font-size: 12px; } .marks.many em { font-size: 12px; } .marks.many .fate { font-size: 11px; padding-block: 0; }
+}
+.fingers .notes .who:first-child:has(+ .using + .who) { flex: none; }

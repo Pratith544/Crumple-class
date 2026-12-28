@@ -8,6 +8,7 @@ export function SupplyIcon({ kind }: { kind: number }) {
       {kind === 3 && <g transform="rotate(45 24 24)"><path d="M18 3h12v24H18z" fill="#2c3f8f" /><path d="M18 9h12v4H18z" fill="#f3bd3a" /><path d="M16 17h16v9H16z" fill="#e8573f" /><path d="M19 27h10l1 6-6 13-6-13z" fill="#f3bd3a" /><path d="M24 34v11" /></g>}
       {kind === 4 && <><path d="M7 27h34v11H7z" fill="#59606b" /><path d="M14 27v11M24 27v11M34 27v11" stroke="#dfe3e6" /><path d="M5 17h38v10H5z" fill="#f1cd98" /><path d="M15 12h18v5H15z" fill="#e8573f" /></>}
       {kind === 5 && <><path d="M19 6h10v12l11 20a3 3 0 0 1-3 4H11a3 3 0 0 1-3-4l11-20z" fill="#eef9fa" /><path d="M15 26h18l7 12a3 3 0 0 1-3 4H11a3 3 0 0 1-3-4z" fill="#6fd03a" /><path d="M17 6h14" /><circle cx="21" cy="34" r="2" fill="#d6ff9e" /><circle cx="28" cy="31" r="1.6" fill="#d6ff9e" /></>}
+      {kind === 6 && <g transform="rotate(45 24 24)"><path d="M17 2h14v44H17z" fill="#f6cf4d" /><path d="M17 9h7M17 16h5M17 23h7M17 30h5M17 37h7" /></g>}
     </svg>
   );
 }

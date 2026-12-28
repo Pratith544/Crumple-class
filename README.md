@@ -41,6 +41,9 @@ After each match the game replays it in the background and compares the two once
 - Name tag colours for people and bots, and shirt colours: top of `src/view/papers.ts`
 - What you shout during a streak: `SHOUTS` in `src/ui/Cheer.tsx`
 - Streaks and their rewards: `streak` and `burst` in `src/sim/world.ts`, and `reward` for each map in `src/sim/room.ts`
+- Smoke from the duster and the flask: how long it lasts and how long you cough are `smoke` in `src/sim/world.ts`, and how far it reaches is `smoke` for each map in `src/sim/room.ts`
+- The ink pen: its damage and pumping are in `SUPPLIES`, and how the ink spreads is `blast`, both in `src/sim/world.ts`
+- What the teacher does to whom after a match: `src/game/fates.ts`. What the teacher says: `src/ui/Ending.tsx`
 - Aim help on phones: `src/game/aim.ts`. It only works while Throw is held
 - How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`

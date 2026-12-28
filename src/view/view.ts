@@ -4,6 +4,9 @@ import { ROOMS } from '../sim/room';
 import type { GameEvent } from '../sim/step';
 import type { Member } from '../game/cast';
 import { DUSTER, ERASER, eyeOf, FLASK, kindOf, PAPER, PENCIL, RULER, RULES, SUPPLIES, TICKS, type Flying, type World } from '../sim/world';
+import { Ending } from './ending';
+import { Ink } from './ink';
+import { Smoke } from './smoke';
 import { Bits } from './bits';
 import { buildRoom, type Stage } from './classroom';
 import { Doodle } from './doodle';
@@ -34,6 +37,11 @@ export class View {
   private camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
   private stages: (Stage | undefined)[] = [];
   private room!: Stage;
+  private smoke: Smoke;
+  private ink: Ink;
+  private ending: Ending;
+  /** After the match: the scores, and how many seconds ago it ended. */
+  after: { scores: number[]; at: number } | null = null;
   private place = -1;
   private doodles: Doodle[] = [];
   private cast: Member[] = [];
@@ -59,6 +67,9 @@ export class View {
     this.scene.background = new THREE.Color('#a9dcf5');
     this.bits = new Bits(this.scene, calm);
     this.noises = new Noises(this.scene, calm);
+    this.ink = new Ink(this.scene);
+    this.smoke = new Smoke(this.scene, calm);
+    this.ending = new Ending(this.scene, this.bits, calm);
     this.scene.add(this.lunch);
     this.camera.rotation.order = 'YXZ';
     this.resize();
@@ -119,6 +130,7 @@ export class View {
 
   clear() {
     this.bits.clear();
+    this.ink.clear();
     this.noises.clear();
     this.air.forEach((a) => this.scene.remove(a.mesh));
     this.air.clear();
@@ -138,12 +150,31 @@ export class View {
           break;
         }
         case 'bounce': this.bits.burst(...at!, 3, 0.9, 0.025, ['#ef8f9b', '#ffffff'], 0.5); break;
+        case 'blast': {
+          const p = w.players[e.who];
+          const [c, s] = [Math.cos(angle(p.yaw)), Math.sin(angle(p.yaw))];
+          // From the nib, which is a little to the right of the eye
+          const from = new THREE.Vector3(p.x / M + c * 0.55 - s * 0.14, eyeOf(p) / M - 0.12, p.y / M + s * 0.55 + c * 0.14);
+          for (const end of e.ends) {
+            this.ink.spray(from, new THREE.Vector3(end.x / M, end.z / M, end.y / M), end.axis);
+            if (end.on >= 0) this.doodles[end.on].inked();
+          }
+          this.bits.burst(from.x, from.y, from.z, 9, 1.8, 0.035, ['#23306e', '#3f55b5'], 0.5);
+          if (e.who === eyes) this.shake = Math.max(this.shake, 0.8);
+          break;
+        }
         case 'burst': {
           const me = w.players[eyes];
           const close = me ? Math.max(0, 1 - Math.hypot(me.x - e.x, me.y - e.y) / M / 7) : 0;
           if (e.kind === DUSTER) { this.bits.cloud(...at!, ['#ffffff', '#f3f1ea', '#ffe9ee', '#e6f3ff'], 3.7); this.bits.burst(...at!, 80, 6, 0.05, ['#ffffff', '#ffd9e0', '#d8ecff', '#fff3b8'], 1.8); this.shake = Math.max(this.shake, close); }
           else if (e.kind === FLASK) { this.bits.cloud(...at!, ['#8fdc4f', '#b7ef7c', '#6cc93a', '#e3ffb8'], 3.4); this.bits.burst(...at!, 46, 6, 0.06, ['#6fd03a', '#b7ef7c'], 1.6); this.bits.burst(...at!, 26, 7, 0.05, ['#e2f6f8', '#ffffff'], 1.3); this.shake = Math.max(this.shake, close); }
-          else { this.bits.burst(...at!, 70, 5, 0.09, ['#f1cd98', '#e6b877', '#f7b92b', '#e2452f'], 1.6); this.bits.puff(...at!, '#ffe3b0'); }
+          break;
+        }
+        case 'cough': {
+          this.doodles[e.who].coughed();
+          if (e.who === eyes) { this.shake = Math.min(1, this.shake + 0.8); break; }
+          this.noises.say(['KOFF!', 'HACK!', 'AHEM!'][(e.who + w.tick) % 3], '#7f8fa0', e.x / M, 1.5, e.y / M);
+          this.bits.puff(e.x / M, 1.3, e.y / M, '#ffffff', 0.3, 0.5);
           break;
         }
         case 'reward': { const p = w.players[e.who]; this.bits.burst(p.x / M, 1.9, p.y / M, 30, 2.6, 0.07, ['#ffc933', '#ffffff', '#ff8a3d'], 1.3); break; }
@@ -165,6 +196,21 @@ export class View {
     }
   }
 
+  /** The teacher deals with everyone at the front of the room. */
+  private drawAfter(w: World, { scores, at }: { scores: number[]; at: number }, seconds: number) {
+    const c = this.camera;
+    this.air.forEach((a) => this.scene.remove(a.mesh)); this.air.clear();
+    this.lunch.visible = false; this.smoke.hide(); this.noises.clear();
+    // Once it is over, the page is on the left of a wide screen and the class on the right
+    const [width, height] = [this.canvas.clientWidth, this.canvas.clientHeight];
+    if (width > 860 && at === Infinity) c.setViewOffset(width, height, -width * 0.17, 0, width, height); else c.clearViewOffset();
+    this.ending.show(scores, at, this.doodles, ROOMS[w.room].size.width / 2, c, seconds, this.time);
+    c.updateProjectionMatrix();
+    this.bits.move(seconds, c.position);
+    this.renderer.clear();
+    this.renderer.render(this.scene, c);
+  }
+
   /**
    * `eyes` is the player to look through, or -1 for the menu's view of the whole room.
    * `look` is your live mouse direction, so turning never waits for the next step.
@@ -174,6 +220,8 @@ export class View {
     this.pace(seconds);
     this.time += seconds;
     this.room.move?.(this.time, this.calm);
+    if (this.after) { this.drawAfter(w, this.after, seconds); return; }
+    this.ending.hide();
     const poses = w.players.map((p, i): Pose => {
       const a = before.players[i];
       const jumped = !a || Math.abs(a.x - p.x) + Math.abs(a.y - p.y) > M;
@@ -215,6 +263,8 @@ export class View {
     this.room.minuteHand.rotation.z = (left / 3600) * Math.PI * 2;
     this.room.secondHand.rotation.z = (Math.ceil(left) / 60) * Math.PI * 2;
     this.bits.move(seconds, this.camera.position);
+    this.ink.move(seconds);
+    this.smoke.show(w, this.time, this.camera.position);
 
     const c = this.camera;
     const me = w.players[eyes];

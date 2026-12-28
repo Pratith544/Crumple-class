@@ -189,7 +189,7 @@ export const hair = (who: number) => paint(128, 128, (c, r) => {
 });
 
 /** Each doodle's face, drawn with a marker. The sore one is shown for a moment after a hit. */
-export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
+export const face = (who: number, sore = false, crying = false) => paint(256, 256, (c, r) => {
   c.fillStyle = '#fffdf7'; c.fillRect(0, 0, 256, 256);
   const tone = HAIR[who];
   c.strokeStyle = tone; c.lineWidth = 11; c.lineCap = 'round';
@@ -198,7 +198,12 @@ export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
   const line = (width: number, ...p: number[]) => { c.lineWidth = width; c.beginPath(); c.moveTo(p[0], p[1]); c.quadraticCurveTo(p[2], p[3], p[4], p[5]); c.stroke(); };
   dot(62, 168, 22, 'rgba(240,120,110,.45)'); dot(194, 168, 22, 'rgba(240,120,110,.45)');
   c.strokeStyle = INK;
-  if (sore) {
+  if (crying) {
+    // Eyes squeezed shut, streams of tears, and a very big mouth
+    c.fillStyle = '#7cc4ee'; for (const x of [82, 174]) { c.beginPath(); c.roundRect(x - 17, 122, 34, 128, 12); c.fill(); }
+    line(12, 54, 122, 82, 98, 110, 122); line(12, 146, 122, 174, 98, 202, 122); line(9, 60, 78, 84, 70, 106, 88); line(9, 150, 88, 172, 70, 196, 78);
+    c.fillStyle = '#7d1d1d'; c.beginPath(); c.ellipse(128, 198, 27, 34, 0, 0, 7); c.fill(); c.lineWidth = 7; c.stroke(); c.fillStyle = '#ef6f7f'; c.beginPath(); c.ellipse(128, 217, 17, 12, 0, 0, 7); c.fill();
+  } else if (sore) {
     // One eye squeezed shut, one knocked silly, and a wobbly mouth.
     const [shut, silly] = who % 2 ? [176, 82] : [82, 176];
     const inward = shut < 128 ? 1 : -1;
@@ -252,6 +257,21 @@ export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
   c.strokeStyle = INK; c.lineWidth = 7; c.strokeRect(2, 2, 252, 252);
 });
 
+/** A splat of ink. */
+export const splat = () => paint(256, 256, (c, r) => {
+  c.clearRect(0, 0, 256, 256); c.fillStyle = '#23306e';
+  c.beginPath(); for (let i = 0; i <= 44; i++) { const a = (i / 44) * Math.PI * 2; const far = 56 + (i % 4 === 0 ? 20 + r() * 34 : r() * 10); c.lineTo(128 + Math.cos(a) * far, 128 + Math.sin(a) * far); } c.fill();
+  for (let i = 0; i < 13; i++) { const a = r() * 7; const far = 82 + r() * 38; c.beginPath(); c.arc(128 + Math.cos(a) * far, 128 + Math.sin(a) * far, 3 + r() * 9, 0, 7); c.fill(); }
+  c.fillStyle = 'rgba(150,170,255,.55)'; c.beginPath(); c.ellipse(108, 100, 15, 8, -0.6, 0, 7); c.fill();
+});
+
+/** What the middle of the class takes home. */
+export const slip = () => paint(192, 256, (c) => {
+  c.fillStyle = '#ffd94a'; c.fillRect(0, 0, 192, 256); c.strokeStyle = INK; c.lineWidth = 8; c.strokeRect(4, 4, 184, 248);
+  c.fillStyle = '#d23822'; c.textAlign = 'center'; c.font = `44px ${HAND}`; c.fillText('LAST', 96, 62); c.font = `36px ${HAND}`; c.fillText('WARNING', 96, 108);
+  c.font = `96px ${HAND}`; c.fillText('!', 96, 222);
+});
+
 /** A comic-book noise on a spiky paper cut-out. */
 export const noise = (text: string, colour: string) => paint(512, 320, (c) => {
   const spikes = 13;
@@ -275,7 +295,7 @@ export const noise = (text: string, colour: string) => paint(512, 320, (c) => {
 /** The name above someone's head, on a tag in their team's colour, with their health under it. */
 export function nameTag(name: string, bot: boolean) {
   const { fill, text } = bot ? TEAM.bot : TEAM.person;
-  let shown = -1;
+  let shown = NaN;
   const draw = (c: Ctx, hp: number) => {
     c.clearRect(0, 0, 512, 160);
     c.textBaseline = 'middle'; c.textAlign = 'left'; c.lineJoin = 'round';
@@ -293,6 +313,7 @@ export function nameTag(name: string, bot: boolean) {
       c.beginPath(); c.arc(x, 23, 5, 0, 7); c.arc(x - 9, 53, 5, 0, 7); c.arc(x + 9, 53, 5, 0, 7); c.fill();
     }
     c.fillStyle = text; c.fillText(name, left + 24 + icon, 52);
+    if (hp < 0) return; // after the match there is no health to show
     c.fillStyle = INK; c.beginPath(); c.roundRect(106, 104, 300, 42, 14); c.fill();
     c.fillStyle = '#fffdf7'; c.beginPath(); c.roundRect(113, 111, 286, 28, 8); c.fill();
     if (hp > 0) { c.fillStyle = hp > 60 ? '#2f9e5b' : hp > 30 ? '#ef9a1a' : '#d23822'; c.beginPath(); c.roundRect(113, 111, Math.max(12, 286 * hp / 100), 28, 8); c.fill(); }

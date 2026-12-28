@@ -26,6 +26,7 @@ export const materials = {
   yellow: flat('#f7b92b'), wood: flat('#f1cd98'), lead: flat(INK), pink: flat('#ef8f9b'), blue: flat('#3f8fd0'),
   steel: flat('#b9c4cc'), blade: flat('#eef3f6'), ruler: flat('#f6cf4d'), green: flat('#55a86b'), red: flat('#e8573f'), white: flat('#ffffff'),
   felt: flat('#59606b'), chalk: flat('#dfe3e6'), slime: flat('#6fd03a', { emissive: '#2c6a10' }), bubble: flat('#d6ff9e', { emissive: '#4f8a1e' }),
+  ink: flat('#23306e', { emissive: '#0a1030' }), barrel: flat('#2c3f8f'), gold: flat('#f3bd3a', { emissive: '#3a2600' }),
   glass: new THREE.MeshLambertMaterial({ color: '#cfeef2', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false }),
 };
 export const linedPaper = () => (materials.lined ??= new THREE.MeshLambertMaterial({ map: plainPaper(), side: THREE.DoubleSide }));
@@ -64,6 +65,27 @@ export function sharpener() {
   return g;
 }
 
+/** A fountain pen of the pump-action kind. The part called `pump` slides. */
+export function fountainPen() {
+  const g = new THREE.Group();
+  const tube = (r0: number, r1: number, l: number, m: THREE.Material, z: number, y = 0, to: THREE.Object3D = g) => { const s = mesh(new THREE.CylinderGeometry(r0, r1, l, 12), m, 0, y, z); s.rotation.x = Math.PI / 2; to.add(s); return s; };
+  tube(0.0155, 0.0165, 0.17, materials.barrel, 0.035); tube(0.018, 0.018, 0.012, materials.gold, -0.052); tube(0.0178, 0.0178, 0.008, materials.gold, 0.09);
+  tube(0.0165, 0.011, 0.045, materials.barrel, 0.142); tube(0.0155, 0.0115, 0.055, materials.lead, -0.085).rotation.x = -Math.PI / 2;
+  // The nib: broad and flat, with a slit and a drop of ink at its point
+  const outline = new THREE.Shape(); outline.moveTo(-0.013, 0); outline.quadraticCurveTo(-0.034, 0.045, 0, 0.12); outline.quadraticCurveTo(0.034, 0.045, 0.013, 0);
+  const nib = mesh(new THREE.ExtrudeGeometry(outline, { depth: 0.005, bevelEnabled: false }).rotateX(-Math.PI / 2), materials.gold, 0, 0.004, -0.1); nib.rotation.x = -0.05;
+  const slit = mesh(new THREE.BoxGeometry(0.0022, 0.0066, 0.075), materials.lead, 0, 0.0075, -0.172); const hole = mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.0072, 10), materials.lead, 0, 0.0068, -0.135);
+  const drop = mesh(new THREE.SphereGeometry(0.009, 8, 6), materials.ink, 0, 0.004, -0.222);
+  // An ink tube below, and the sleeve that pumps it
+  tube(0.008, 0.008, 0.15, materials.ink, -0.01, -0.026);
+  const pump = new THREE.Group(); pump.name = 'pump';
+  tube(0.0165, 0.0165, 0.07, materials.red, 0, -0.028, pump);
+  for (const z of [-0.024, 0, 0.024]) tube(0.0178, 0.0178, 0.006, materials.white, z, -0.028, pump);
+  pump.position.z = -0.045;
+  g.add(nib, slit, hole, drop, pump);
+  return g;
+}
+
 /** A blackboard duster, full of chalk. */
 export function duster() {
   const g = new THREE.Group();
@@ -93,7 +115,7 @@ export const ball = () => mesh(ballShape, materials.paper);
 export function supply(kind: number): THREE.Object3D {
   if (kind === PENCIL) return pencil();
   if (kind === PAPER) { const b = ball(); b.scale.setScalar(0.72); return b; }
-  return kind === ERASER ? eraser() : kind === DUSTER ? duster() : kind === FLASK ? flask() : sharpener();
+  return kind === ERASER ? eraser() : kind === DUSTER ? duster() : kind === FLASK ? flask() : fountainPen();
 }
 
 /** Things in the air. A pencil sends only its lead. */

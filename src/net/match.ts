@@ -17,7 +17,7 @@ import { Button, createWorld, IDLE, type Input, type World } from '../sim/world'
  */
 
 export function cloneWorld(w: World): World {
-  return { ...w, players: w.players.map((p) => ({ ...p, ammo: [...p.ammo], reload: [...p.reload] })), flying: w.flying.map((f) => ({ ...f })) };
+  return { ...w, players: w.players.map((p) => ({ ...p, ammo: [...p.ammo], reload: [...p.reload] })), flying: w.flying.map((f) => ({ ...f })), clouds: w.clouds.map((c) => ({ ...c })) };
 }
 
 interface Remote { waiting: Map<number, Input>; held: Input; newest: number; heard: number }
@@ -202,7 +202,7 @@ export class GuestMatch {
 
   /** The guess for where things are, but the agreed facts for who is hurt and who is out. */
   shown(): World {
-    return { ...this.world, players: this.world.players.map((p, i) => { const a = this.agreed.players[i]; return { ...p, hp: a.hp, out: a.out, shield: a.shield, score: a.score }; }) };
+    return { ...this.world, players: this.world.players.map((p, i) => { const a = this.agreed.players[i]; return { ...p, hp: a.hp, out: a.out, shield: a.shield, score: a.score, cough: a.cough }; }) };
   }
 
   check(index: number, value: number) {

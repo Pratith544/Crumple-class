@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { DUSTER, ERASER, FLASK, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Kind, type Player } from '../sim/world';
-import { ball, duster, eraser, flask, linedPaper, pencil, ruler, sharpener } from './items';
+import { DUSTER, ERASER, FLASK, PAPER, PEN, PENCIL, RULES, SUPPLIES, type Kind, type Player } from '../sim/world';
+import { ball, duster, eraser, flask, fountainPen, linedPaper, pencil, ruler, sharpener } from './items';
 import { SHIRTS, crayon, INK, plainPaper } from './papers';
 
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -12,7 +12,7 @@ export class Hands {
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
   private right = new THREE.Group();
   private left = new THREE.Group();
-  private things = [pencil(), ball(), eraser(), sharpener(), duster(), flask()];
+  private things = [pencil(), ball(), eraser(), fountainPen(), duster(), flask()];
   private stick = ruler();
   private helper = sharpener();
   private sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.2, 4, 4), linedPaper());
@@ -32,7 +32,7 @@ export class Hands {
     this.things.forEach((t) => this.right.add(t));
     this.things[PENCIL].position.set(0, 0.052, -0.06); this.things[PENCIL].rotation.x = 0.12;
     this.things[PAPER].position.set(0, 0.066, -0.03); this.things[PAPER].scale.setScalar(0.56);
-    this.things[ERASER].position.set(0, 0.056, -0.04); this.things[SHARPENER].position.set(0, 0.06, -0.04);
+    this.things[ERASER].position.set(0, 0.056, -0.04); this.things[PEN].position.set(0, 0.07, -0.1); this.things[PEN].scale.setScalar(1.25); this.things[PEN].rotation.set(0.2, 0.12, 0);
     this.things[DUSTER].position.set(0, 0.07, -0.04); this.things[DUSTER].rotation.set(0.25, 0.5, 0); this.things[FLASK].position.set(0, 0.105, -0.04);
     this.stick.position.set(0, 0.045, -0.02); this.right.add(this.stick);
     this.helper.position.set(0, 0.055, -0.04); this.helper.rotation.y = Math.PI; this.left.add(this.helper);
@@ -82,7 +82,7 @@ export class Hands {
     const reloading = p.reload[p.slot] > 0 ? 1 - p.reload[p.slot] / supply.reload : -1;
     const swinging = p.swing > 0 ? 1 - p.swing / RULES.ruler.active : -1;
     this.stick.visible = swinging >= 0;
-    this.things.forEach((t, i) => { t.visible = i === kind && swinging < 0 && (p.ammo[p.slot] > 0 || i === PENCIL) && (reloading < 0 || i === PENCIL); });
+    this.things.forEach((t, i) => { t.visible = i === kind && swinging < 0 && (p.ammo[p.slot] > 0 || i === PENCIL || i === PEN) && (reloading < 0 || i === PENCIL || i === PEN); });
     this.sheet.visible = this.helper.visible = false;
 
     const r = this.right;
@@ -95,8 +95,11 @@ export class Hands {
     const k = this.throwing;
     if (k > 0) {
       if (p.slot === PENCIL) { r.position.z += k * 0.035; r.rotation.x += k * 0.16; }
+      else if (p.slot === PEN) { const kick = k * k; r.position.z += kick * 0.13; r.position.y += kick * 0.03; r.rotation.x += kick * 0.55; }
       else { const t = 1 - k; const reach = Math.sin(clamp(t * 2.2) * Math.PI); r.position.z -= reach * 0.17; r.position.x -= reach * 0.1; r.position.y += reach * 0.07; r.rotation.x -= reach * 0.9; }
     }
+    const pump = this.things[PEN].getObjectByName('pump')!;
+    pump.position.z = -0.045;
     const tip = this.things[PENCIL].getObjectByName('tip')!;
     tip.scale.setScalar(0.35 + 0.65 * (reloading >= 0 ? ease(reloading) : p.ammo[PENCIL] / SUPPLIES[PENCIL].amount));
     this.things[PENCIL].rotation.z = 0;
@@ -118,6 +121,14 @@ export class Hands {
       const twist = Math.sin(reloading * 34);
       this.things[PENCIL].rotation.z = twist * 1.1 * inn; r.rotation.z = twist * 0.22 * inn;
       return reloading > 0.15 && reloading < 0.85;
+    }
+    if (p.slot === PEN) {
+      // The other hand pulls the pump back and pushes it home: chk-chk
+      const pull = ease(clamp((reloading - 0.3) / 0.22)) * (1 - ease(clamp((reloading - 0.6) / 0.2)));
+      pump.position.z += pull * 0.085;
+      r.position.lerp(new THREE.Vector3(0.1, -0.13, -0.36 + pull * 0.03), inn); r.rotation.x += pull * 0.12; r.rotation.y = 0.16 + inn * 0.2;
+      l.position.lerp(new THREE.Vector3(0.03, -0.18, -0.5 + pull * 0.085), inn); l.rotation.set(0.35, -0.5, 0.35 * inn);
+      return false;
     }
     if (p.slot === PAPER) {
       this.sheet.visible = reloading < 0.62;

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
+import { fatesOf, ranked } from '../game/fates';
 import { Session, type Note, type Status } from '../game/session';
 import { CLASSROOM } from '../sim/room';
-import { REWARD, RULES, SUPPLIES } from '../sim/world';
+import { DUSTER, PEN, REWARD, RULES, SUPPLIES } from '../sim/world';
 import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby } from './Class';
+import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
 import { Touch } from './Touch';
@@ -13,7 +15,7 @@ import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
 const SPEEDS = [0.5, 1, 2];
-const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a sharpener', 'a duster', 'a conical flask', 'a ruler'];
+const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a fountain pen', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
 function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
@@ -88,6 +90,7 @@ export function App() {
   const changeSpeed = (s: number) => { setSpeed(s); session.current?.setSpeed(s); };
   const watch = () => { changeSpeed(1); session.current?.watch(); };
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
+  const fates = fatesOf(status?.scores ?? []);
   const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} autoReload={autoReload} setAutoReload={setAutoReload} />;
 
   if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.</p></main>;
@@ -97,7 +100,7 @@ export function App() {
       <canvas ref={canvas} role="img" aria-label="A classroom seen in 3D" />
 
       {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.choose(i); } : undefined} />}
-      {phase === 'play' && !paused && !status?.ended && touch && <Touch controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
+      {phase === 'play' && !paused && !status?.ended && touch && <Touch choking={(status?.me?.cough ?? 0) > 0} controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
       {phase === 'menu' && status && (
         <Page>
@@ -132,12 +135,14 @@ export function App() {
         </Page>
       )}
 
-      {phase === 'over' && status && (
+      {phase === 'over' && status && status.scene >= 0 && <Ending scene={status.scene} scores={status.scores} cast={cast} mine={status.mine} skip={() => session.current?.skipScenes()} />}
+
+      {phase === 'over' && status && status.scene < 0 && (
         <Page>
           <h2>{status.winner < 0 ? 'It’s a tie' : status.winner === status.mine ? 'Top of the class' : `${cast[status.winner]?.name} wins`}</h2>
           <ol className={cast.length > 6 ? 'marks many' : 'marks'}>
-            {status.scores.map((score, who) => ({ score, who })).sort((a, b) => b.score - a.score).map(({ score, who }) => (
-              <li key={who}><Who member={cast[who]} />{who === status.mine && <em>you</em>}<span>{score}</span></li>
+            {ranked(status.scores).map((who) => (
+              <li key={who}><Who member={cast[who]} />{who === status.mine && <em>you</em>}<i className={`fate ${fates[who]}`}>{FATE[fates[who]]}</i><span>{status.scores[who]}</span></li>
             ))}
           </ol>
           {!room ? <button className="main" onClick={start}>Play again</button>
@@ -205,7 +210,7 @@ function Keys({ touch }: { touch: boolean }) {
       <div><dt>Right thumb</dt><dd>drag to look, swipe fast to spin round</dd></div>
       <div><dt>Throw</dt><dd>hold, and drag to aim</dd></div>
       <div><dt>Ruler</dt><dd>slap, or bat things back</dd></div>
-      <div><dt>Bottom cards</dt><dd>choose what to throw. The last one is your reward for {RULES.streak} in a row</dd></div>
+      <div><dt>Bottom cards</dt><dd>choose what to throw. The last one is your reward for {RULES.streak} in a row: it fills the area with smoke, and nobody but you can throw in it</dd></div>
     </dl>
   );
   return (
@@ -233,6 +238,8 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
   const reloading = me ? me.reload[me.slot] : 0;
   return (
     <div className="hud">
+      {me && me.cough === 2 && <div className={status.reward === DUSTER ? 'haze' : 'haze green'} aria-hidden="true" />}
+      {me && me.cough > 0 && <p className="choke" role="status"><strong>{me.cough === 2 ? 'Cough! Cough!' : 'Phew…'}</strong>{me.cough === 2 ? 'You can’t throw in here. Get out of the smoke!' : 'Catching your breath'}</p>}
       <ul className="register">
         {rows.map((i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{status.scores[i]}</b></li>)}
       </ul>
@@ -241,13 +248,13 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
 
       {me && me.out === 0 && (
         <>
-          <div className={status.onTarget ? 'cross on' : 'cross'} aria-hidden="true" />
+          <div className={`cross${status.onTarget ? ' on' : ''}${me.slot === PEN ? ' wide' : ''}`} aria-hidden="true" />
           {reloading > 0 && <div className="reload"><span>{SUPPLIES[me.slot].reloading}…</span><i style={{ width: `${reloading * 100}%` }} /></div>}
           <div className="health" role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6z" /></svg>
             <div><span className={me.hp <= 30 ? 'low' : me.hp <= 60 ? 'half' : ''} style={{ width: `${me.hp}%` }} /></div><b>{me.hp}</b>
           </div>
-          <ul className="supplies">
+          <ul className={me.cough > 0 ? 'supplies choking' : 'supplies'}>
             {SUPPLIES.slice(0, REWARD).map((s, i) => (
               <li key={s.name} className={i === me.slot ? 'chosen' : ''} aria-current={i === me.slot} onPointerDown={onChoose && (() => onChoose(i))}>
                 <kbd>{i + 1}</kbd><SupplyIcon kind={i} /><span>{s.name}</span><b>{me.ammo[i]}</b>
@@ -263,6 +270,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
         </>
       )}
       {me && me.out === 0 && !replay && (status.cheer.count < RULES.streak || me.ammo[REWARD] > 0) && cast[eyes] && <Cheer cheer={status.cheer} member={cast[eyes]} reward={status.reward} small={small} />}
+      {status.inked > 0 && me && me.out === 0 && <div key={`ink${status.inked}`} className="inked" aria-hidden="true">{[0, 1, 2, 3].map((i) => <svg key={i} viewBox="0 0 100 100"><path d="M50 14c9 0 8 12 17 15s17-6 21 3-9 13-8 22 13 14 7 22-15-1-22 5-4 17-14 16-8-13-17-16-18 5-22-4 9-13 7-22-14-13-9-21 15 1 22-5 8-15 18-15z" /><circle cx="90" cy="14" r="5" /><circle cx="10" cy="88" r="7" /></svg>)}</div>}
       {status.taken > 0 && me && <div key={status.taken} className="ouch" aria-hidden="true"><i style={{ rotate: `${status.hurtFrom}deg` }} /></div>}
       {status.near.left && <svg className="near left" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your left"><path d="M19 5 6 20l13 15" /></svg>}
       {status.near.right && <svg className="near right" viewBox="0 0 24 40" role="img" aria-label="Someone is close on your right"><path d="m5 5 13 15L5 35" /></svg>}

@@ -1,16 +1,16 @@
 import { below, M, nextRandom, TURN } from '../sim/maths';
 import { clear, ROOMS, standable, type Room } from '../sim/room';
 import {
-  Button, ERASER, eyeOf, heightOf, kindOf, PAPER, PENCIL, REWARD, RULES, SHARPENER, SUPPLIES, type Input, type Player, type World,
+  Button, cloudAround, ERASER, eyeOf, heightOf, kindOf, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, type Input, type Player, type World,
 } from '../sim/world';
 
 export type BotLevel = 'easy' | 'normal' | 'hard';
 
 /** error: how far off it aims, in degrees. notice: steps before it reacts. turn: degrees per step. eager: chance to throw. dance: how fast it sidesteps when you are close, 1 to 3. flap: how much worse it aims at arm's length. */
-const SKILL: Record<BotLevel, { error: number; notice: number; turn: number; eager: number; dance: 1 | 2 | 3; flap: number }> = {
-  easy: { error: 14, notice: 90, turn: 1.6, eager: 0.03, dance: 1, flap: 4 },
-  normal: { error: 7.5, notice: 36, turn: 3, eager: 0.1, dance: 1, flap: 3.2 },
-  hard: { error: 3.2, notice: 18, turn: 5, eager: 0.35, dance: 2, flap: 2 },
+const SKILL: Record<BotLevel, { error: number; notice: number; turn: number; eager: number; dance: 1 | 2 | 3; flap: number; /** How often it picks the pen up close. */ pen: number }> = {
+  easy: { error: 14, notice: 90, turn: 1.6, eager: 0.03, dance: 1, flap: 4, pen: 0.12 },
+  normal: { error: 7.5, notice: 36, turn: 3, eager: 0.1, dance: 1, flap: 3.2, pen: 0.35 },
+  hard: { error: 3.2, notice: 18, turn: 5, eager: 0.35, dance: 2, flap: 2, pen: 0.6 },
 };
 
 const CELL = M / 2;
@@ -70,6 +70,14 @@ export class Bot {
       this.error = { yaw: degrees((this.roll() * 2 - 1) * skill.error), pitch: degrees((this.roll() * 2 - 1) * skill.error * 0.5) };
       if (this.roll() < 0.4) this.strafe = this.roll() < 0.5 ? -1 : 1;
       this.duck = this.roll() < 0.22;
+    }
+
+    const smoke = cloudAround(w, this.me);
+    if (smoke) {
+      // Cannot throw in here, so run for the edge.
+      this.path = [];
+      const off = this.turn(Math.atan2(p.y - smoke.y, p.x - smoke.x), 0, 9, false);
+      return this.done((off < degrees(60) ? Button.forward : 0) | (this.stuck(p) || this.still > 8 ? (this.strafe > 0 ? Button.right : Button.left) : 0));
     }
 
     const target = this.visible(w, p);
@@ -155,8 +163,9 @@ export class Bot {
     // Far enough away not to be caught in it
     if (ready(REWARD) && distance > M * 4 && distance < M * 10) return REWARD;
     const current = this.slot === REWARD ? PENCIL : this.slot;
-    if (ready(current) && this.roll() < 0.985) return current;
-    const wishes = distance > M * 7 ? [PENCIL, ERASER, PAPER] : this.roll() < 0.4 ? [SHARPENER, PAPER, ERASER, PENCIL]
+    // The pen only reaches so far. Up close, a bot mostly stays with it while it pumps.
+    if (current === PEN ? distance < M * 5.5 && this.roll() < 0.988 : ready(current) && this.roll() < 0.985) return current;
+    const wishes = distance > M * 7 ? [PENCIL, ERASER, PAPER] : distance < M * 5 && this.roll() < SKILL[this.level].pen ? [PEN, PAPER, ERASER, PENCIL]
       : this.roll() < 0.5 ? [PAPER, ERASER, PENCIL] : [PENCIL, PAPER, ERASER];
     return wishes.find(ready) ?? current;
   }

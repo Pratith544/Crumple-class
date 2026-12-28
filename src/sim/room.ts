@@ -27,6 +27,8 @@ export interface Room {
   lunch: Place[];
   /** What a streak earns here: 4 is the duster, 5 the conical flask. */
   reward: 4 | 5;
+  /** How far the smoke of a duster or flask reaches: about a quarter of the floor. */
+  smoke: number;
   /** The first to crumple this many classmates wins. */
   win: number;
 }
@@ -34,7 +36,7 @@ export interface Room {
 const place = (x: number, y: number): Place => ({ x: metres(x), y: metres(y) });
 
 /** Builds a room from its left half. Both halves are the same, so no side has better cover. */
-function room(name: string, size: Room['size'], half: Thing[], middle: Thing[], rest: Pick<Room, 'spawns' | 'lunch' | 'win' | 'reward'>): Room {
+function room(name: string, size: Room['size'], half: Thing[], middle: Thing[], rest: Pick<Room, 'spawns' | 'lunch' | 'win' | 'reward' | 'smoke'>): Room {
   const things = [...half, ...half.map((t) => ({ ...t, x: size.width - t.x - t.w })), ...middle];
   return {
     name, size, things, width: metres(size.width), depth: metres(size.depth), height: metres(size.height),
@@ -74,6 +76,7 @@ export const CLASSROOM = room('Classroom', { width: 18, depth: 13, height: 3.6 }
   lunch: [place(9, 5.2), place(9, 8.2), place(1.2, 7.7), place(16.8, 7.7)],
   win: 10,
   reward: 4,
+  smoke: metres(4.3),
 });
 
 const lab: Thing[] = [
@@ -107,6 +110,7 @@ export const LAB = room('Science lab', { width: 26, depth: 17, height: 4.2 }, la
   lunch: [place(13, 5.4), place(13, 11.2), place(1.4, 12.0), place(24.6, 12.0), place(6.8, 5.8), place(19.2, 5.8)],
   win: 15,
   reward: 5,
+  smoke: metres(5.9),
 });
 
 export const ROOMS = [CLASSROOM, LAB];

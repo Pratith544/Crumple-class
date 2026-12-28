@@ -5,7 +5,7 @@ import { Button } from '../sim/world';
 const REACH = 52;
 
 /** Thumb controls. The left side walks, the right side looks, and Throw can be dragged to keep aiming. */
-export function Touch({ controls, onPause }: { controls: Controls; onPause: () => void }) {
+export function Touch({ controls, onPause, choking }: { choking: boolean; controls: Controls; onPause: () => void }) {
   const stick = useRef<HTMLDivElement>(null);
   const walk = useRef<{ id: number; x: number; y: number } | null>(null);
   const looks = useRef(new Map<number, { x: number; y: number; at: number }>());
@@ -77,7 +77,7 @@ export function Touch({ controls, onPause }: { controls: Controls; onPause: () =
       <div className="stick" ref={stick} aria-hidden="true"><i /></div>
       <button className="pause" aria-label="Pause" onClick={onPause}><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
       <div className="thumb">
-        <button className="throw" {...hold(Button.throw)}>Throw</button>
+        <button className={choking ? 'throw choking' : 'throw'} {...hold(Button.throw)}>Throw</button>
         <button className="slap" {...hold(Button.ruler)}>Ruler</button>
         <button className="again" {...hold(Button.reload)}>Reload</button>
         <button className="duck" aria-pressed={ducking} onPointerDown={(e) => { capture(e); look.begin(e); controls.press(Button.crouch, !ducking); setDucking(!ducking); }} onPointerMove={look.move} onPointerUp={look.end} onPointerCancel={look.end}>{ducking ? 'Stand' : 'Duck'}</button>

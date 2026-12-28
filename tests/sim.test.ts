@@ -4,7 +4,7 @@ import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
 import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
 import { step, type GameEvent } from '../src/sim/step';
-import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PENCIL, REWARD, RULES, SHARPENER, SUPPLIES, type Input } from '../src/sim/world';
+import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, type Input } from '../src/sim/world';
 
 function playMatch(seed: number, levels: BotLevel[]) {
   const w = createWorld(seed, levels.length);
@@ -115,12 +115,33 @@ describe('supplies', () => {
   });
 
   it('every thrown supply can hit someone in front', () => {
-    for (const slot of [PENCIL, PAPER, ERASER, SHARPENER]) {
+    for (const slot of [PENCIL, PAPER, ERASER, PEN]) {
       const { w, press, rest } = duel();
       const events: GameEvent[] = [];
       for (let i = 0; i < 100; i++) events.push(...step(w, [press(i < 20 ? Button.throw : 0, { slot }), rest]));
       expect(events.some((e) => e.type === 'hit' && e.who === 1 && e.how === slot), SUPPLIES[slot].name).toBe(true);
     }
+  });
+
+  it('fountain pen: takes 75 in one shot up close, less from further away, and must be pumped each time', () => {
+    const shot = (gap: number) => {
+      const { w, press, rest } = duel(gap);
+      const events: GameEvent[] = [];
+      for (let i = 0; i < 60; i++) events.push(...step(w, [press(i > 14 ? Button.throw : 0, { slot: PEN, pitch: -500 }), rest]));
+      expect(events.filter((e) => e.type === 'throw')).toHaveLength(1);
+      expect(events.filter((e) => e.type === 'hit').length).toBeLessThanOrEqual(1); // one hit, however many blobs
+      return 100 - w.players[1].hp;
+    };
+    expect(shot(0.8)).toBe(75);
+    expect(shot(2)).toBe(75);
+    expect(shot(3)).toBe(75);
+    const [middle, far] = [shot(5), shot(6.4)];
+    expect(middle).toBeLessThan(75); expect(middle).toBeGreaterThan(30); expect(far).toBeLessThanOrEqual(middle); expect(far).toBeGreaterThan(10);
+    const { w, press, rest } = duel(3);
+    w.players[1].x = metres(1.2);
+    const at: number[] = [];
+    for (let i = 0; i < 200; i++) if (step(w, [press(Button.throw, { slot: PEN }), rest]).some((e) => e.type === 'throw')) at.push(i);
+    expect((at[1] - at[0]) / 60).toBeCloseTo(1.1, 1);
   });
 
   it('eraser bounces off the wall', () => {
@@ -191,6 +212,61 @@ describe('walking', () => {
     Object.assign(w.players[0], { x: metres(5.2), y: metres(5.15), yaw: 0 });
     for (let i = 0; i < 60; i++) step(w, [{ ...IDLE, buttons: Button.forward }, IDLE]);
     expect(w.players[0].x).toBeGreaterThan(metres(7.5));
+  });
+});
+
+describe('smoke', () => {
+  /** Player 0 is in the smoke, player 1 made it, and player 2 is far away. */
+  function smoky(at = 9) {
+    const w = createWorld(1, 3);
+    w.players.forEach((p, i) => Object.assign(p, { shield: 0, x: metres([at, 9, 16.8][i]), y: metres([3.2, 11.9, 11.8][i]) }));
+    w.clouds.push({ x: metres(9), y: metres(3.2), kind: DUSTER, owner: 1, left: RULES.smoke.ticks });
+    return w;
+  }
+  it('covers about a quarter of each map', () => {
+    for (const r of ROOMS) expect((Math.PI * r.smoke ** 2) / (r.width * r.depth)).toBeCloseTo(0.25, 1);
+  });
+  it('stops you throwing for three seconds, and half a second more', () => {
+    const w = smoky();
+    const thrown: number[] = [];
+    for (let i = 1; i <= 240; i++) if (step(w, [{ ...IDLE, buttons: Button.throw }]).some((e) => e.type === 'throw' && e.who === 0)) thrown.push(i);
+    expect(thrown[0]).toBeLessThanOrEqual(2); // before it has spread
+    expect(thrown.find((t) => t > 20)! / 60).toBeCloseTo(3.5, 1);
+  });
+  it('lets go half a second after you get out, and never bothers the thrower or people far away', () => {
+    const w = smoky();
+    for (let i = 0; i < 40; i++) step(w, []);
+    expect(w.players.map((p) => p.cough > 0)).toEqual([true, false, false]);
+    Object.assign(w.players[0], { x: metres(1.2), y: metres(11.8) });
+    for (let i = 0; i < 28; i++) step(w, []);
+    expect(w.players[0].cough).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i++) step(w, []);
+    expect(w.players[0].cough).toBe(0);
+    Object.assign(w.players[1], { x: metres(9), y: metres(3.2) });
+    step(w, []);
+    expect(w.players[1].cough).toBe(0);
+  });
+  it('starts where the duster or flask lands, not where it would roll to', () => {
+    for (const players of [4, 8]) {
+      const w = createWorld(1, players);
+      const middle = players > 6 ? 13 : 9;
+      w.players.forEach((p, i) => Object.assign(p, { shield: 0, x: metres(1 + i * 0.7), y: metres(12) }));
+      Object.assign(w.players[0], { x: metres(middle - 4.5), y: metres(3.1) });
+      w.players[0].ammo[REWARD] = 1;
+      let at: number | null = null;
+      for (let i = 0; i < 90 && at === null; i++) {
+        const burst = step(w, [{ buttons: i === 20 ? Button.throw : 0, yaw: 0, pitch: -3000, slot: REWARD }]).find((e) => e.type === 'burst');
+        if (burst?.type === 'burst') at = burst.x / metres(1);
+      }
+      expect(at).not.toBeNull();
+      expect(Math.abs(at! - middle)).toBeLessThan(1.6);
+      expect(w.clouds).toHaveLength(1);
+    }
+  });
+  it('still lets you use the ruler', () => {
+    const w = smoky();
+    for (let i = 0; i < 40; i++) step(w, []);
+    expect(step(w, [{ ...IDLE, buttons: Button.ruler }]).some((e) => e.type === 'swing')).toBe(true);
   });
 });
 

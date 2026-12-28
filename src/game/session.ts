@@ -5,11 +5,12 @@ import { M, metres } from '../sim/maths';
 import { clear, ROOMS } from '../sim/room';
 import { inputsAt, lengthOf, verify, type Recorder, type Replay, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
+import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
 import { pointing, towards } from './aim';
 import { Bot, type BotLevel } from './bot';
 import { castFor, type Member } from './cast';
+import { scenesOf } from './fates';
 import { Controls } from './input';
 import { Sound } from './sound';
 import { shouldTopUp } from './topup';
@@ -28,7 +29,9 @@ export interface Status {
   /** Your own place in the match, and the place you are looking from. */
   mine: number;
   eyes: number;
-  me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean; streak: number } | null;
+  me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean; streak: number; /** 1: catching your breath, 2: standing in smoke. */ cough: 0 | 1 | 2 } | null;
+  /** After the match: which of the teacher's scenes is on, or -1. */
+  scene: number;
   /** What a streak earns in this room. */
   reward: number;
   /** Goes up in `id` with each classmate you crumple. `count` is how many in a row, starting again after each reward. */
@@ -38,6 +41,8 @@ export interface Status {
   notes: Note[];
   /** Counts up with every hit you take, so the screen can react to each one. */
   taken: number;
+  /** Counts up each time the pen gets you, for the ink on your screen. */
+  inked: number;
   /** Where the last hit came from, in degrees: 0 is ahead, 90 is to your right. */
   hurtFrom: number;
   /** The cross is on someone. Only told when playing alone on Easy. */
@@ -80,7 +85,11 @@ export class Session {
   private mine = 0;
   private eyes = -1;
   private paused = false;
+  private inked = 0;
   private speed = 1;
+  /** Seconds since the teacher came back. Infinity once it has been watched or skipped. */
+  private after = Infinity;
+  private scene = -1;
   private owed = 0;
   private last = 0;
   private frame = 0;
@@ -139,7 +148,7 @@ export class Session {
     this.world = world;
     this.before = capture(this.world);
     if (cast !== this.cast) { this.cast = cast; this.view.setCast(cast); }
-    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, cheer: { id: 0, count: 0 }, lostStreak: 0, inARow: 0, lastOut: null, speed: 1, quiet: 0 });
+    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, inked: 0, cheer: { id: 0, count: 0 }, lostStreak: 0, inARow: 0, lastOut: null, speed: 1, quiet: 0 });
     this.view.clear();
   }
 
@@ -245,7 +254,7 @@ export class Session {
 
   leaveReplay() {
     if (!this.replay) return;
-    while (this.world.tick < lengthOf(this.replay)) step(this.world, inputsAt(this.replay, this.world.tick));
+    while (!this.world.over && this.world.tick < lengthOf(this.replay)) step(this.world, inputsAt(this.replay, this.world.tick));
     this.before = capture(this.world);
     this.view.clear();
     Object.assign(this, { phase: 'over', eyes: this.mine, paused: false, speed: 1 });
@@ -276,6 +285,7 @@ export class Session {
     this.owed += moving * (this.phase === 'play' && guest ? guest.pace(seconds) : 1);
     while (this.owed >= STEP) { this.owed -= STEP; this.advance(); }
     if (agreed.length > 0) this.happened(agreed, guest!.agreed);
+    this.teach(seconds);
     if (!drawing) return;
     const live = this.phase === 'play' && !this.world.over;
     if (guest && this.phase === 'play') {
@@ -284,6 +294,21 @@ export class Session {
     } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving);
     this.report();
   }
+
+  /** Runs the teacher's scenes after a match. */
+  private teach(seconds: number) {
+    const over = this.phase === 'over';
+    if (!over) { this.view.after = null; this.scene = -1; return; }
+    const scores = this.world.players.map((p) => p.score);
+    this.after += seconds;
+    const scenes = scenesOf(scores);
+    const now = scenes.findIndex((s) => this.after < s.to);
+    if (now < 0) this.after = Infinity;
+    else if (now !== this.scene) this.sound.scene(scenes[now].kind);
+    this.scene = now;
+    this.view.after = { scores, at: this.after };
+  }
+  skipScenes() { this.after = Infinity; }
 
   /** Guest: takes in what the host has sent since the last frame. */
   private hearNews(guest: GuestMatch, seconds: number): GameEvent[] {
@@ -366,6 +391,7 @@ export class Session {
     for (const e of events) {
       if (e.type === 'hit' && e.who === this.eyes) {
         this.taken++;
+        if (e.how === PEN) this.inked++;
         this.hurtFrom = e.by === e.who ? 180 : Math.round(this.side(w, e.by));
       }
       if (e.type === 'reward') {
@@ -410,6 +436,8 @@ export class Session {
     this.verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : verify(this.replay);
     if (this.guest) { this.world = this.guest.agreed; this.before = capture(this.world); }
     this.phase = 'over';
+    this.after = 0;
+    this.view.clear();
     this.finished++;
     this.controls.stop();
     if (this.room?.hosting) this.room.finish();
@@ -425,11 +453,11 @@ export class Session {
       secondsLeft: Math.ceil((RULES.matchTicks - w.tick) / TICKS),
       scores: w.players.map((q) => q.score),
       me: p ? {
-        hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak,
+        hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak, cough: p.cough === 0 || p.out > 0 ? 0 : cloudAround(w, this.eyes) ? 2 : 1,
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / Math.max(1, SUPPLIES[i].reload)) * 24) / 24 : 0)),
       } : null,
-      reward: kindOf(w, REWARD), cheer: this.cheer, lostStreak: this.lostStreak, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
-      winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
+      reward: kindOf(w, REWARD), cheer: this.cheer, lostStreak: this.lostStreak, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, inked: this.inked, lastOut: this.lastOut,
+      scene: this.scene, winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
       waiting: guest?.waiting ?? false,
       progress: this.phase === 'replay' ? Math.round((w.tick / lengthOf(this.replay!)) * 500) / 500 : 0,

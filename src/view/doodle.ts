@@ -2,14 +2,16 @@ import * as THREE from 'three';
 import { M, TURN } from '../sim/maths';
 import { heightOf, RULES, type Kind, type Player } from '../sim/world';
 import { flat } from './classroom';
+import { inkMaterial } from './ink';
 import { crumpled, materials, ruler, supply } from './items';
-import { crayon, face, hair, INK, nameTag, plainPaper, SHIRTS } from './papers';
+import { crayon, face, hair, INK, nameTag, plainPaper, SHIRTS, slip } from './papers';
 import type { Member } from '../game/cast';
+import type { Act } from './ending';
 
 const outline = new THREE.LineBasicMaterial({ color: INK });
 const angle = (a: number) => (a / TURN) * Math.PI * 2;
 
-function paperBox(w: number, h: number, d: number, m: THREE.Material | THREE.Material[]) {
+export function paperBox(w: number, h: number, d: number, m: THREE.Material | THREE.Material[]) {
   const g = new THREE.BoxGeometry(w, h, d);
   const box = new THREE.Mesh(g, m);
   box.castShadow = true;
@@ -46,7 +48,14 @@ export class Doodle {
   private lean = new THREE.Group();
   private stars = new THREE.Group();
   private skin: THREE.MeshLambertMaterial;
-  private faces: { calm: THREE.Texture; sore: THREE.Texture };
+  private faces: { calm: THREE.Texture; sore: THREE.Texture; cry?: THREE.Texture };
+  private props: Partial<Record<Act, THREE.Object3D[]>> = {};
+  private tears: THREE.Mesh[] = [];
+  private cough = 0;
+  /** Seconds until the ink on them has dried and gone. */
+  private wet = 0;
+  private spots: THREE.Mesh[] = [];
+  private look: number;
   private flinch = 0;
   private dizzy = 0;
   private blow = { axis: new THREE.Vector3(1, 0, 0), strength: 0, squash: 0 };
@@ -57,7 +66,7 @@ export class Doodle {
 
   /** In a crowd, small details are left out sooner, so that phones and older PCs keep up. */
   constructor(member: Member, private crowd: boolean) {
-    const who = member.look;
+    const who = (this.look = member.look);
     const shirt = new THREE.MeshLambertMaterial({ map: crayon(SHIRTS[who], who % 2 === 1) });
     const paper = new THREE.MeshLambertMaterial({ map: plainPaper() });
     const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f', '#55704a', '#8c4b5a', '#5b6fa8', '#6a5a7c', '#3c4a4f', '#a8664a'][who], false) });
@@ -79,6 +88,9 @@ export class Doodle {
     const skull = paperBox(0.46, 0.44, 0.38, [mane, mane, mane, paper, skin, mane]); skull.position.y = 0.24;
     this.head.add(skull); this.head.position.y = 1.05;
     this.addHair(who, mane);
+    for (const [to, size, x, y, z] of [[this.head, 0.3, 0.07, 0.27, 0.197], [this.body, 0.36, -0.06, 0.8, 0.136], [this.head, 0.32, 0, 0.25, -0.197], [this.body, 0.36, 0.05, 0.85, -0.136]] as [THREE.Object3D, number, number, number, number][]) {
+      const spot = new THREE.Mesh(new THREE.PlaneGeometry(size, size), inkMaterial()); spot.position.set(x, y, z); spot.rotation.z = x * 20; spot.visible = false; to.add(spot); this.spots.push(spot);
+    }
     // The character's own right hand is on the -x side.
     this.held.position.set(0, -0.44, 0.06); this.arms[0].add(this.held);
     this.stick.scale.setScalar(1.7); this.stick.rotation.y = Math.PI; this.stick.position.set(0, -0.4, 0); this.stick.visible = false; this.arms[0].add(this.stick);
@@ -116,8 +128,9 @@ export class Doodle {
     this.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh || o instanceof THREE.LineSegments)) return;
       o.geometry.dispose();
-      for (const m of [o.material].flat() as THREE.MeshLambertMaterial[]) if (m.map) m.map.dispose();
+      for (const m of [o.material].flat() as THREE.MeshLambertMaterial[]) if (m.map && m !== inkMaterial()) m.map.dispose();
     });
+    Object.values(this.faces).forEach((f) => f.dispose());
     this.label.map.dispose();
     this.tag.material.dispose();
   }
@@ -147,6 +160,72 @@ export class Doodle {
   }
 
   threw() { this.throwing = 0.24; }
+  inked() { this.wet = 5; }
+  coughed() { this.cough = 0.7; }
+  /** After the match: makes the name tag smaller, higher or, at 0, hides it. */
+  tagged(size: number, up: number) { this.tag.visible = size > 0; this.tag.scale.multiplyScalar(size); this.tag.position.y += up; }
+
+  /** What this classmate carries or wears for their part in the ending. Made when first needed. */
+  private dress(part: Act): THREE.Object3D[] {
+    const made: THREE.Object3D[] = [];
+    const add = (to: THREE.Object3D, o: THREE.Object3D, x: number, y: number, z: number) => { o.position.set(x, y, z); to.add(o); made.push(o); return o; };
+    if (part === 'chicken') {
+      const red = flat('#e2452f'); const cream = flat('#fff6d8'); const beak = flat('#f59a1a');
+      for (const [z, h] of [[0.16, 0.24], [0.03, 0.34], [-0.1, 0.24]]) { const tip = add(this.head, new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 0), red), 0, 0.5 + h / 2, z); tip.scale.set(0.6, h * 5.5, 0.75); }
+      const nose = add(this.head, new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 4), beak), 0, 0.22, 0.29); nose.rotation.x = Math.PI / 2;
+      add(this.head, paperBox(0.06, 0.1, 0.03, red), 0, 0.1, 0.23);
+      this.arms.forEach((arm, i) => { for (let k = 0; k < 3; k++) { const f = add(arm, paperBox(0.05, 0.4 - k * 0.06, 0.15, cream), (i ? 1 : -1) * 0.09, -0.2 - k * 0.02, -0.1 - k * 0.1); f.rotation.x = 0.35 + k * 0.25; } });
+      for (let k = -1; k < 2; k++) { const f = add(this.body, paperBox(0.13, 0.42, 0.04, k ? cream : flat('#ffd94a')), k * 0.11, 0.86, -0.27); f.rotation.set(-0.6, 0, -k * 0.35); }
+      add(this.body, paperBox(0.5, 0.4, 0.32, cream), 0, 0.76, 0);
+      const wet = new THREE.MeshLambertMaterial({ color: '#5fb4ea', emissive: '#1c4a68' });
+      for (let k = 0; k < 14; k++) { const drop = new THREE.Mesh(new THREE.IcosahedronGeometry(0.035, 0), wet); this.head.add(drop); made.push(drop); this.tears.push(drop); }
+    } else if (part === 'warning') {
+      add(this.body, paperBox(0.3, 0.4, 0.015, new THREE.MeshLambertMaterial({ map: slip() })), 0, 0.84, 0.36);
+    } else if (part === 'star') {
+      const gold = flat('#ffc933', { emissive: '#6b4a00' });
+      const badge = add(this.body, new THREE.Mesh(starShape, gold), 0, 0.84, 0.15); badge.scale.setScalar(2.6);
+      const crown = add(this.root, new THREE.Mesh(starShape, gold), 0, 2.0, 0); crown.scale.setScalar(3.4); crown.name = 'big';
+      for (const side of [-1, 1]) { const ribbon = add(this.body, paperBox(0.07, 0.22, 0.012, flat('#e2452f')), side * 0.05, 0.62, 0.14); ribbon.rotation.z = side * 0.25; }
+    }
+    return made;
+  }
+
+  /** Plays a part after the match. Call it after `show`. `t` is seconds since the scene began. */
+  act(part: Act, time: number, t: number) {
+    (this.props[part] ??= this.dress(part)).forEach((o) => { o.visible = true; });
+    this.held.visible = this.stick.visible = false;
+    this.tag.position.y = 1.86;
+    const [right, left] = this.arms;
+    const shiver = Math.sin(time * 38) * 0.012;
+    if (part === 'scared') {
+      this.body.position.x = shiver; right.rotation.set(-2.5, 0, 0.5); left.rotation.set(-2.5, 0, -0.5); this.body.scale.y *= 0.95; this.skin.map = this.faces.sore;
+    } else if (part === 'homework') {
+      // Looks up, then only the head is left
+      this.head.rotation.x = t < 0.9 ? -0.45 : 0.1; this.skin.map = t < 0.75 ? this.faces.calm : this.faces.sore;
+      right.rotation.set(-0.2, 0, 0); left.rotation.set(-0.2, 0, 0); this.head.rotation.z = Math.sin(time * 3) * 0.1; this.stars.visible = t > 1.2; this.stars.position.y = 1.82;
+    } else if (part === 'chicken') {
+      this.faces.cry ??= face(this.look, false, true);
+      this.skin.map = this.faces.cry;
+      const bob = Math.abs(Math.sin(time * 5));
+      this.body.position.y = -0.3 + bob * 0.09;
+      this.legs.forEach((l, i) => { const side = i ? 1 : -1; l.rotation.set(-1.05 - bob * 0.12, side * 0.75, 0); });
+      const flap = 0.75 + Math.sin(time * 10) * 0.5;
+      right.rotation.set(0.35, 0, -flap); left.rotation.set(0.35, 0, flap);
+      this.head.rotation.set(-0.12 + Math.sin(time * 10) * 0.1, Math.sin(time * 2.4) * 0.25, 0);
+      this.tag.position.y = 1.62;
+      this.tears.forEach((d, i) => {
+        const k = (time * 1.3 + i / this.tears.length) % 1; const side = i % 2 ? 1 : -1;
+        d.position.set(side * (0.15 + k * 0.5), 0.28 + k * 0.55 - k * k * 1.5, 0.22 + k * 0.16); d.scale.setScalar(1.3 - k * 0.6);
+      });
+    } else if (part === 'warning') {
+      right.rotation.set(-1.15, 0, 0.3); left.rotation.set(-1.15, 0, -0.3); this.head.rotation.x = 0.28; this.body.position.x = shiver * 0.6;
+    } else {
+      const hop = Math.abs(Math.sin(time * 5)) * 0.1;
+      this.body.position.y = hop; right.rotation.set(-2.9, 0, -0.35); left.rotation.set(-2.9, 0, 0.35);
+      const big = this.props.star!.find((o) => o.name === 'big')!; big.rotation.y = time * 2.2; big.position.y = 2.32 + hop;
+      big.scale.setScalar(3.4 * Math.min(1, t * 3));
+    }
+  }
 
   /** Knocked by something travelling along (x, z). `flattened` squashes them like an accordion, for the ruler. */
   ouch(x: number, z: number, strength: number, flattened: boolean, seesStars: boolean) {
@@ -159,6 +238,8 @@ export class Doodle {
   show(p: Player, kind: Kind, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number, seenFrom: THREE.Vector3) {
     this.root.position.set(x, 0, z);
     this.root.visible = !hidden;
+    this.body.position.x = 0;
+    for (const worn of Object.values(this.props)) for (const o of worn) o.visible = false;
     const gone = p.out > 0 ? (RULES.outTicks - p.out) / 60 : -1;
     // Out: scrunch up, then drop and roll as a ball. Back again: pop open.
     const folding = gone < 0 ? 0 : Math.min(1, gone / 0.22);
@@ -173,11 +254,14 @@ export class Doodle {
     this.dizzy = Math.max(0, this.dizzy - seconds);
     const since = this.flinch > 0 ? 1 - this.flinch / FLINCH : 1;
     const spring = since < 1 ? Math.min(1, since * 14) * Math.exp(-since * 3) * Math.cos((since - 0.07) * 11) : 0;
-    const sore = this.flinch > 0 || this.dizzy > 0;
+    this.cough = p.out > 0 ? 0 : Math.max(0, this.cough - seconds);
+    const sore = this.flinch > 0 || this.dizzy > 0 || p.cough > 0;
     this.lean.quaternion.setFromAxisAngle(this.blow.axis, spring * 0.5 * this.blow.strength);
     this.lean.scale.set(1 + spring * this.blow.squash * 0.6, 1 - spring * this.blow.squash, 1 + spring * this.blow.squash * 0.6);
     const map = sore ? this.faces.sore : this.faces.calm;
     if (this.skin.map !== map) this.skin.map = map;
+    this.wet = p.out > 0 ? 0 : Math.max(0, this.wet - seconds);
+    for (const s of this.spots) { s.visible = this.wet > 0; s.scale.setScalar(Math.min(1, this.wet)); }
     this.stars.visible = this.dizzy > 0;
     this.stars.position.y = heightOf(p) / M + 0.1 + Math.sin(time * 9) * 0.02;
     this.stars.rotation.y = time * 6;
@@ -233,6 +317,13 @@ export class Doodle {
     this.head.rotation.x = Math.max(-0.6, Math.min(0.6, lift));
     this.head.rotation.z = Math.sin(time * 2 + p.x) * 0.04 + spring * 0.55 * this.blow.strength + (this.dizzy > 0 ? Math.sin(time * 8) * 0.12 : 0);
     if (spring !== 0 && p.swing === 0) { const fling = Math.abs(spring) * 1.7 * this.blow.strength; this.arms[1].rotation.x -= fling; this.arms[1].rotation.z = fling * 0.6; if (this.throwing === 0) this.arms[0].rotation.z = -fling * 0.5; } else this.arms[1].rotation.z = 0;
+    if (p.cough > 0) {
+      // Bent over, hand to the mouth, with a jerk for each cough
+      const jerk = this.cough > 0 ? Math.abs(Math.sin((0.7 - this.cough) * 13)) : 0;
+      this.body.rotation.x += 0.2 + jerk * 0.22;
+      this.head.rotation.x += 0.15 + jerk * 0.3;
+      this.arms[1].rotation.set(-2.15, 0, -0.55);
+    }
     if (kind !== this.kind) { this.kind = kind; this.held.clear(); const s = supply(kind); s.scale.multiplyScalar(1.9); s.rotation.y = Math.PI; this.held.add(s); }
   }
 }

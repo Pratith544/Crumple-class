@@ -2,7 +2,7 @@ import { step } from './step';
 import { createWorld, fingerprint, TICKS, type Input, type World } from './world';
 
 /** Raise this whenever a rule, a supply or the room changes, because old replays would play out differently. */
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 
 /** A whole match: the starting number and what every player did. No positions are stored. */
 export interface Replay {

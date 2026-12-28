@@ -3,9 +3,9 @@ import { RULER, RULES, type Kind } from '../sim/world';
 import { noise } from './papers';
 
 /** What each thing sounds like when it hits, in the order of the supplies, the two rewards and the ruler. */
-const WORDS = [['POKE!', 'TIK!', 'YIP!'], ['PAF!', 'FWUMP!', 'POMF!'], ['BOING!', 'BLORP!', 'BOINK!'], ['KABONK!', 'CLONK!'], ['POOF!', 'CHALKED!', 'ACHOO!'], ['KABLOOP!', 'FIZZZ!', 'BLUB!'], ['THWACK!', 'SLAP!', 'SPLAT!']];
+const WORDS = [['POKE!', 'TIK!', 'YIP!'], ['PAF!', 'FWUMP!', 'POMF!'], ['BOING!', 'BLORP!', 'BOINK!'], ['SPLORT!', 'INKED!', 'SKWIRT!'], ['POOF!', 'CHALKED!', 'ACHOO!'], ['KABLOOP!', 'FIZZZ!', 'BLUB!'], ['THWACK!', 'SLAP!', 'SPLAT!']];
 const ON_THE_HEAD = ['BONK!', 'DOINK!', 'OOF!'];
-const TONES = ['#f2a81d', '#2b7fd4', '#e8628a', '#e2452f', '#5f86a8', '#5aa12c', '#8a4fc0'];
+const TONES = ['#f2a81d', '#2b7fd4', '#e8628a', '#2c3f8f', '#5f86a8', '#5aa12c', '#8a4fc0'];
 
 /** Comic-book words that jump out of the spot you hit. */
 export class Noises {
@@ -15,12 +15,19 @@ export class Noises {
 
   constructor(private scene: THREE.Scene, private calm: boolean) {}
 
+  /** One word of any kind, such as a cough. */
+  say(text: string, colour: string, x: number, y: number, z: number) { this.put(text, colour, x, y, z, 0.8, 0.75); }
+
   pop(x: number, y: number, z: number, how: number, head: boolean, out: boolean) {
     const words = out ? ['SCRUNCH!'] : head && how !== RULER && RULES.burst[how as Kind] === undefined ? ON_THE_HEAD : WORDS[how];
     const text = words[this.turn++ % words.length];
-    const key = text + how;
+    this.put(text, out ? '#2f9e5b' : TONES[how], x, y, z, out ? 1.35 : how === 0 && !head ? 0.72 : 1, out ? 1.1 : 0.7);
+  }
+
+  private put(text: string, colour: string, x: number, y: number, z: number, size: number, life: number) {
+    const key = text + colour;
     let map = this.made.get(key);
-    if (!map) { map = noise(text, out ? '#2f9e5b' : TONES[how]); this.made.set(key, map); }
+    if (!map) { map = noise(text, colour); this.made.set(key, map); }
     // Only the latest few, so quick pencil hits do not pile up over the person you are aiming at.
     while (this.shown.length > 2) this.remove(0);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false }));
@@ -29,7 +36,7 @@ export class Noises {
     sprite.center.set(0.5 - side * 0.78, 0.3);
     sprite.renderOrder = 10;
     this.scene.add(sprite);
-    this.shown.push({ sprite, age: 0, life: out ? 1.1 : 0.7, size: out ? 1.35 : how === 0 && !head ? 0.72 : 1, tilt: side * (0.08 + Math.random() * 0.14) });
+    this.shown.push({ sprite, age: 0, life, size, tilt: side * (0.08 + Math.random() * 0.14) });
   }
 
   clear() { while (this.shown.length) this.remove(0); }

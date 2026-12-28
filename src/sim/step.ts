@@ -1,13 +1,15 @@
 import { along, below, cos, metres, nextRandom, sin } from './maths';
 import { clear, ROOMS, solid, standable } from './room';
 import {
-  Button, ERASER, eyeOf, fullBelt, heightOf, IDLE, kindOf, PENCIL, REWARD, RULER, RULES, SHARPENER, SLOTS, SUPPLIES,
+  Button, cloudAround, DUSTER, ERASER, eyeOf, FLASK, fullBelt, heightOf, IDLE, kindOf, PEN, PENCIL, REWARD, RULER, RULES, SLOTS, SUPPLIES,
   type Cause, type Flying, type Input, type Kind, type Player, type World,
 } from './world';
 
 /** Things that happened in a step, for sound and effects. The rules never read them. */
 export type GameEvent =
   | { type: 'throw'; who: number; kind: Kind }
+  /** The pen: where each blob of ink ended up. `on` is who it hit, or -1. `axis` is which way the wall it hit faces, or -1. */
+  | { type: 'blast'; who: number; ends: { x: number; y: number; z: number; on: number; axis: number }[] }
   | { type: 'reload'; who: number; kind: Kind }
   | { type: 'swing'; who: number }
   | { type: 'land'; kind: Kind; x: number; y: number; z: number; axis: 0 | 1 | 2; id: number }
@@ -18,6 +20,7 @@ export type GameEvent =
   | { type: 'shielded'; who: number; by: number; x: number; y: number; z: number }
   | { type: 'out'; who: number; by: number; how: Cause; x: number; y: number }
   | { type: 'reward'; who: number; kind: Kind; streak: number }
+  | { type: 'cough'; who: number; x: number; y: number }
   | { type: 'back'; who: number; x: number; y: number }
   | { type: 'lunch'; who: number; x: number; y: number }
   | { type: 'over' };
@@ -29,6 +32,7 @@ export function step(w: World, inputs: readonly Input[]): GameEvent[] {
   w.tick++;
   w.players.forEach((p, i) => stepPlayer(w, p, i, inputs[i] ?? IDLE, events));
   w.flying = w.flying.filter((f) => stepFlying(w, f, events));
+  stepSmoke(w, events);
   stepLunch(w, events);
   const top = Math.max(...w.players.map((p) => p.score));
   if (top >= ROOMS[w.room].win || w.tick >= RULES.matchTicks) {
@@ -55,9 +59,9 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
 
   walk(w, p, who, input);
 
-  // Switching stops a reload, except the sharpener, which refills by itself.
+  // Switching stops a reload.
   if (input.slot !== p.slot && input.slot >= 0 && input.slot < SLOTS && (input.slot !== REWARD || p.ammo[REWARD] > 0)) {
-    if (p.slot !== SHARPENER) p.reload[p.slot] = 0;
+    p.reload[p.slot] = 0;
     p.slot = input.slot;
     p.wait = Math.max(p.wait, 12);
   }
@@ -81,15 +85,17 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
     p.struck = false;
     p.wait = RULES.ruler.wait;
     p.shield = 0;
-    if (kind !== SHARPENER) p.reload[slot] = 0;
+    p.reload[slot] = 0;
     events.push({ type: 'swing', who });
   }
   if (p.swing > 0) swingRuler(w, p, who, events);
 
-  if (on(Button.throw) && p.wait === 0 && p.reload[slot] === 0 && p.ammo[slot] > 0) {
+  if (on(Button.throw) && p.cough === 0 && p.wait === 0 && p.reload[slot] === 0 && p.ammo[slot] > 0) {
     p.ammo[slot]--;
     p.wait = supply.wait;
     p.shield = 0;
+    events.push({ type: 'throw', who, kind });
+    if (kind === PEN) { blast(w, p, who, events); return; }
     const flat = along(supply.speed, cos(p.pitch));
     // It starts at the eye, so it goes where the cross points and never begins behind a wall.
     w.flying.push({
@@ -97,7 +103,6 @@ function stepPlayer(w: World, p: Player, who: number, input: Input, events: Game
       vx: along(flat, cos(p.yaw)), vy: along(flat, sin(p.yaw)), vz: along(supply.speed, sin(p.pitch)),
       bounces: supply.bounces, life: supply.life, loose: false,
     });
-    events.push({ type: 'throw', who, kind });
   }
 }
 
@@ -199,6 +204,48 @@ function swingRuler(w: World, p: Player, who: number, events: GameEvent[]) {
 
 const DUCK_ROOM = metres(0.02);
 
+/** Is something of this size touching someone here? A near miss counts, except on someone who is ducking: otherwise cover would not cover them. */
+function touches(p: Player, x: number, y: number, z: number, radius: number) {
+  const ducking = p.crouch > 4;
+  const size = radius + (ducking ? 0 : RULES.kind);
+  return z <= heightOf(p) + (ducking ? DUCK_ROOM : size) && square(p.x - x) + square(p.y - y) <= square(RULES.radius + size);
+}
+
+/** The fountain pen: a cone of ink that arrives at once. Everyone is hurt once, by how many blobs hit them. */
+function blast(w: World, p: Player, who: number, events: GameEvent[]) {
+  const { blobs, reach, stride, push } = RULES.blast;
+  const { damage, radius, slim } = SUPPLIES[PEN];
+  const room = ROOMS[w.room];
+  const hits = w.players.map(() => 0);
+  const ends = blobs.map(([side, up]) => {
+    const [yaw, pitch] = [p.yaw + side, p.pitch + up];
+    let [x, y, z] = [p.x, p.y, eyeOf(p)];
+    for (let far = stride; far <= reach; far += stride) {
+      const flat = along(far, cos(pitch));
+      const next = [p.x + along(flat, cos(yaw)), p.y + along(flat, sin(yaw)), eyeOf(p) + along(far, sin(pitch))];
+      if (solid(room, next[0], next[1], next[2], slim)) {
+        const axis = solid(room, next[0], y, z, slim) ? 0 : solid(room, x, next[1], z, slim) ? 1 : 2;
+        return { x, y, z, on: -1, axis };
+      }
+      [x, y, z] = next;
+      const on = w.players.findIndex((o, i) => i !== who && o.out === 0 && touches(o, x, y, z, radius));
+      if (on >= 0) { hits[on]++; return { x, y, z, on, axis: -1 }; }
+    }
+    return { x, y, z, on: -1, axis: -1 };
+  });
+  events.push({ type: 'blast', who, ends });
+  hits.forEach((count, i) => {
+    if (count === 0) return;
+    const o = w.players[i];
+    if (o.shield === 0) {
+      o.vx += along(Math.trunc((push * count) / blobs.length), cos(p.yaw));
+      o.vy += along(Math.trunc((push * count) / blobs.length), sin(p.yaw));
+    }
+    const at = ends.find((e) => e.on === i)!;
+    hurt(w, i, who, Math.trunc((damage * count) / blobs.length), PEN, false, at.x, at.y, at.z, events);
+  });
+}
+
 function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
   const supply = SUPPLIES[f.kind];
   if (--f.life <= 0) {
@@ -230,14 +277,10 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
     for (let i = 0; i < w.players.length; i++) {
       const p = w.players[i];
       if (p.out > 0 || (i === f.owner && !f.loose)) continue;
-      const height = heightOf(p);
-      // A near miss counts, except on someone who is ducking: otherwise cover would not cover them.
-      const ducking = p.crouch > 4;
-      const size = supply.radius + (ducking ? 0 : RULES.kind);
-      if (f.z > height + (ducking ? DUCK_ROOM : size) || square(p.x - f.x) + square(p.y - f.y) > square(RULES.radius + size)) continue;
+      if (!touches(p, f.x, f.y, f.z, supply.radius)) continue;
       if (RULES.burst[f.kind]) burst(w, f, events);
       else {
-        const head = f.z > height - RULES.headPart;
+        const head = f.z > heightOf(p) - RULES.headPart;
         const damage = head ? Math.trunc((supply.damage * 3) / 2) : supply.damage;
         hurt(w, i, f.owner, damage, f.kind, head, f.x, f.y, f.z, events);
       }
@@ -247,17 +290,31 @@ function stepFlying(w: World, f: Flying, events: GameEvent[]): boolean {
   return true;
 }
 
-/** A sharpener pops open, a duster goes up in chalk, or a flask breaks. */
+/** A duster goes up in chalk, or a flask breaks. */
 function burst(w: World, f: Flying, events: GameEvent[]) {
   const rings = RULES.burst[f.kind]!;
+  const big = f.kind === DUSTER || f.kind === FLASK;
+  if (big) w.clouds.push({ x: f.x, y: f.y, kind: f.kind, owner: f.owner, left: RULES.smoke.ticks });
+  // The big ones go off upwards, so a desk is no shelter from them. A shelf still is.
+  const from = big ? Math.max(f.z, metres(1)) : f.z;
   events.push({ type: 'burst', kind: f.kind, x: f.x, y: f.y, z: f.z });
   w.players.forEach((p, i) => {
     if (p.out > 0) return;
     const chest = Math.trunc(heightOf(p) / 2);
     const distance = square(p.x - f.x) + square(p.y - f.y) + square(chest - f.z);
     const ring = rings.find((r) => distance < square(r.within));
-    if (!ring || !canReach(w, f.x, f.y, f.z, p)) return;
+    if (!ring || !canReach(w, f.x, f.y, from, p)) return;
     hurt(w, i, f.owner, i === f.owner ? ring.damage / 2 : ring.damage, f.kind, false, p.x, p.y, chest, events);
+  });
+}
+
+function stepSmoke(w: World, events: GameEvent[]) {
+  w.clouds = w.clouds.filter((c) => --c.left > 0);
+  w.players.forEach((p, i) => {
+    if (p.out > 0) { p.cough = 0; return; }
+    if (p.shield > 0 || !cloudAround(w, i)) { p.cough = Math.max(0, p.cough - 1); return; }
+    if (p.cough === 0 || (w.tick + i * 13) % 45 === 0) events.push({ type: 'cough', who: i, x: p.x, y: p.y });
+    p.cough = RULES.smoke.after;
   });
 }
 
@@ -294,7 +351,7 @@ function comeBack(w: World, p: Player, who: number, events: GameEvent[]) {
     if (nearest > most) [best, most] = [s, nearest];
   }
   Object.assign(p, {
-    x: best.x, y: best.y, vx: 0, vy: 0, yaw: best.yaw, pitch: 0, hp: RULES.hp, slot: PENCIL, wait: 0, swing: 0, crouch: 0,
+    x: best.x, y: best.y, vx: 0, vy: 0, yaw: best.yaw, pitch: 0, hp: RULES.hp, slot: PENCIL, wait: 0, swing: 0, crouch: 0, cough: 0,
     shield: RULES.shieldTicks, ammo: fullBelt(p.ammo[REWARD]), reload: Array<number>(SLOTS).fill(0), // an unused reward is kept
   });
   events.push({ type: 'back', who, x: p.x, y: p.y });

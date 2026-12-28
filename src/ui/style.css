@@ -27,7 +27,7 @@ button.link { background: none; border-color: transparent; text-decoration: unde
   background: radial-gradient(circle at 24px 36px, #8fb7cb 8px, #0000 8.5px) 0 0 / 48px 72px repeat-y, linear-gradient(90deg, #0000 56px, var(--margin) 56px 58px, #0000 58px), repeating-linear-gradient(var(--paper) 0 31px, var(--rule) 31px 32px);
   box-shadow: 0 2px 0 #d9d5c4, 0 22px 44px -10px #20304a80;
 }
-main.over .page, main.play .page { left: 50%; transform: translate(-50%, -50%) rotate(-0.8deg); }
+main.play .page { left: 50%; transform: translate(-50%, -50%) rotate(-0.8deg); }
 .page > button:not(.link) { min-height: 52px; font-size: 18px; }
 .small { font-size: 14px; } .bad { color: var(--red); font-weight: 700; }
 .keys { display: grid; gap: 2px; font-size: 15px; line-height: 1.45; }
@@ -158,3 +158,24 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
 @media (orientation: portrait) { .fingers .cheer .strip { top: 31%; height: 96px; padding-inline: 20px; justify-content: flex-start; } .fingers .cheer img { height: 104px; width: 92px; object-fit: cover; } .fingers .cheer strong { font-size: 25px; } .fingers .cheer svg { display: none; } }
 .outed em { font-style: normal; font-weight: 700; font-size: 15px; margin-top: 6px; max-width: 340px; color: #9c2413; }
 @media (prefers-reduced-motion: reduce) { .cheer .lines { display: none; } .cheer .strip, .cheer img, .cheer strong { animation: none !important; } }
+
+/* Smoke */
+.haze { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 46%, #ffffff20 0 20%, #ffffff94 64%, #ffffffd0); animation: haze 0.35s ease-out; } .haze.green { background: radial-gradient(ellipse at 50% 46%, #ecfadd20 0 20%, #e0f6cc94 64%, #d6f2bcd0); } @keyframes haze { from { opacity: 0; } }
+.choke { position: absolute; left: 50%; top: 80px; transform: translateX(-50%) rotate(-1.5deg); margin: 0; width: max-content; max-width: 88%; text-align: center; font-weight: 700; background: var(--paper); border-radius: 6px; font-size: 15px; padding: 5px 18px 7px; box-shadow: 0 10px 22px -8px #20304a90; } .choke strong { display: block; font: 28px/1.05 Schoolbell, cursive; color: #9c2413; }
+.supplies.choking li { opacity: 0.45; } .throw.choking { opacity: 0.4; }
+.fingers .choke { top: 58px; font-size: 13px; padding: 4px 16px 6px; } .fingers .choke strong { font-size: 24px; }
+/* The teacher's scenes */
+.ending { position: absolute; inset: 0; pointer-events: none; }
+.ending .says { position: absolute; left: 50%; bottom: max(26px, env(safe-area-inset-bottom)); transform: translateX(-50%) rotate(-0.8deg); width: max-content; max-width: min(760px, calc(100% - 40px)); display: grid; gap: 4px; text-align: center; background: var(--paper); color: var(--ink); border-radius: 8px; padding: 14px 30px 15px; box-shadow: 0 18px 34px -10px #20304a90; animation: says 0.22s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.ending strong { font: 40px/1.08 Schoolbell, cursive; color: #b3271a; text-wrap: balance; } .ending.star strong { color: #1f7a43; } .ending span { font-weight: 700; font-size: 17px; }
+@keyframes says { from { transform: translateX(-50%) rotate(-0.8deg) scale(0.8); } }
+.ending button { pointer-events: auto; position: absolute; right: max(16px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); min-height: 44px; padding-inline: 20px; }
+.fate { flex: none; margin-left: auto; font-style: normal; font-weight: 700; font-size: 13px; border-radius: 4px; padding: 2px 8px; white-space: nowrap; background: #ffe58a; } .fate.homework { background: #ffcfc4; } .fate.chicken { background: #ffdca8; } .fate.star { background: #bfe8cb; } .marks li > .fate ~ span:last-child { margin-left: 0; min-width: 26px; text-align: right; }
+@media (max-height: 480px) { .ending .says { padding: 7px 20px 8px; bottom: 12px; } .ending strong { font-size: 27px; } .ending span { font-size: 14px; } }
+@media (max-width: 480px) { .ending strong { font-size: 30px; } .fate { font-size: 11px; padding-inline: 5px; } }
+@media (prefers-reduced-motion: reduce) { .haze, .ending .says { animation: none; } }
+/* The fountain pen */
+.cross.wide { clip-path: none; width: 15vh; height: 15vh; margin: -7.5vh; border: 2.5px dashed #fff; border-radius: 50%; background: radial-gradient(circle, #fff 0 2.5px, #fff0 3px); } .cross.wide.on { scale: 1; border-color: #ff4a2b; background: radial-gradient(circle, #ff4a2b 0 3px, #fff0 3.5px); }
+.inked svg { position: absolute; width: 30vmin; fill: #23306e; animation: inked 2.2s ease-in forwards; } .inked svg:nth-child(1) { left: 9%; top: 16%; } .inked svg:nth-child(2) { right: 13%; top: 9%; width: 38vmin; rotate: 80deg; } .inked svg:nth-child(3) { left: 24%; bottom: 7%; width: 22vmin; rotate: 200deg; } .inked svg:nth-child(4) { right: 27%; bottom: 16%; width: 17vmin; rotate: 140deg; }
+@keyframes inked { 0% { transform: scale(0.3); opacity: 1; } 5% { transform: scale(1.1); } 9% { transform: scale(1); } 45% { opacity: 0.92; transform: translateY(1vh); } 100% { opacity: 0; transform: translateY(5vh) scaleY(1.12); } }
+@media (max-width: 1180px) { main:not(.fingers) .reload { bottom: 124px; } }

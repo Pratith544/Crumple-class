@@ -3,7 +3,8 @@ import { M, TURN } from '../sim/maths';
 import { heightOf, RULES, type Player } from '../sim/world';
 import { flat } from './classroom';
 import { crumpled, materials, ruler, supply } from './items';
-import { COLOURS, crayon, face, hair, INK, label, NAMES, plainPaper } from './papers';
+import { crayon, face, hair, INK, nameTag, plainPaper, SHIRTS } from './papers';
+import type { Member } from '../game/cast';
 
 const outline = new THREE.LineBasicMaterial({ color: INK });
 const angle = (a: number) => (a / TURN) * Math.PI * 2;
@@ -34,7 +35,8 @@ export class Doodle {
   private stick = ruler();
   private slot = -1;
   private crumple: THREE.Mesh;
-  private tag: THREE.Sprite;
+  private tag = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
+  private label!: ReturnType<typeof nameTag>;
   /** Tips the whole body away from a hit, whichever way it is facing. */
   private lean = new THREE.Group();
   private stars = new THREE.Group();
@@ -47,10 +49,11 @@ export class Doodle {
   private throwing = 0;
   private last = { x: 0, y: 0 };
 
-  constructor(who: number) {
-    const shirt = new THREE.MeshLambertMaterial({ map: crayon(COLOURS[who], who % 2 === 1) });
+  constructor(member: Member) {
+    const who = member.look;
+    const shirt = new THREE.MeshLambertMaterial({ map: crayon(SHIRTS[who], who % 2 === 1) });
     const paper = new THREE.MeshLambertMaterial({ map: plainPaper() });
-    const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f'][who], false) });
+    const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f', '#55704a', '#8c4b5a'][who], false) });
     const mane = new THREE.MeshLambertMaterial({ map: hair(who) });
     this.faces = { calm: face(who), sore: face(who, true) };
     const skin = (this.skin = new THREE.MeshLambertMaterial({ map: this.faces.calm }));
@@ -76,9 +79,9 @@ export class Doodle {
 
     this.crumple = new THREE.Mesh(crumpled(0.24, 2, who + 2), materials.paper);
     this.crumple.castShadow = true;
-    this.crumple.add(new THREE.Mesh(crumpled(0.236, 2, who + 9), new THREE.MeshLambertMaterial({ color: COLOURS[who], flatShading: true })));
-    this.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: label(NAMES[who], COLOURS[who]), transparent: true }));
-    this.tag.scale.set(0.72, 0.18, 1);
+    this.crumple.add(new THREE.Mesh(crumpled(0.236, 2, who + 9), new THREE.MeshLambertMaterial({ color: SHIRTS[who], flatShading: true })));
+    this.tag.center.set(0.5, 0);
+    this.call(member);
     for (let i = 0; i < 4; i++) {
       const star = new THREE.Mesh(starShape, flat(i % 2 ? '#ffffff' : '#ffc933', { emissive: '#554400' }));
       star.position.set(Math.cos((i * Math.PI) / 2) * 0.36, 0, Math.sin((i * Math.PI) / 2) * 0.36);
@@ -88,12 +91,36 @@ export class Doodle {
     this.root.add(this.lean, this.stars, this.crumple, this.tag);
   }
 
+  /** Puts this name on their tag. */
+  call(member: Member) {
+    this.label?.map.dispose();
+    this.label = nameTag(member.name, member.bot);
+    this.tag.material.map = this.label.map;
+    this.tag.material.needsUpdate = true;
+  }
+
+  dispose() {
+    this.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.LineSegments)) return;
+      o.geometry.dispose();
+      for (const m of [o.material].flat() as THREE.MeshLambertMaterial[]) if (m.map) m.map.dispose();
+    });
+    this.label.map.dispose();
+    this.tag.material.dispose();
+  }
+
   private addHair(who: number, m: THREE.Material) {
     const add = (w: number, h: number, d: number, x: number, y: number, z: number, tilt = 0) => { const b = paperBox(w, h, d, m); b.position.set(x, y, z); b.rotation.z = tilt; this.head.add(b); };
     if (who === 0) { add(0.1, 0.14, 0.06, 0.05, 0.5, 0.08, -0.35); add(0.1, 0.11, 0.06, -0.06, 0.49, 0.04, 0.3); }
     if (who === 1) for (let i = 0; i < 4; i++) add(0.07, 0.15, 0.07, -0.16 + i * 0.105, 0.5, 0, 0.45 - i * 0.3);
     if (who === 2) { const cap = flat('#f2b632'); const top = paperBox(0.5, 0.13, 0.42, cap); top.position.y = 0.48; const brim = paperBox(0.42, 0.03, 0.2, cap); brim.position.set(0, 0.43, 0.29); this.head.add(top, brim); }
     if (who === 3) { add(0.12, 0.3, 0.12, 0.3, 0.2, -0.05, 0.3); add(0.12, 0.3, 0.12, -0.3, 0.2, -0.05, -0.3); }
+    if (who === 4) for (let i = 0; i < 9; i++) add(0.15, 0.13, 0.15, -0.17 + (i % 3) * 0.17, 0.5 + (i % 2) * 0.05, -0.12 + Math.floor(i / 3) * 0.13, i * 0.5); // curls
+    if (who === 5) { // a paper crown
+      const gold = flat('#ffc933');
+      const band = paperBox(0.5, 0.09, 0.42, gold); band.position.y = 0.47; this.head.add(band);
+      for (let i = 0; i < 4; i++) for (const side of [-1, 1]) { const point = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.15, 4), gold); point.position.set(-0.18 + i * 0.12, 0.58, side * 0.19); this.head.add(point); }
+    }
   }
 
   threw() { this.throwing = 0.24; }
@@ -106,7 +133,7 @@ export class Doodle {
     if (seesStars) this.dizzy = 1.3;
   }
 
-  show(p: Player, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number) {
+  show(p: Player, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number, seenFrom: THREE.Vector3) {
     this.root.position.set(x, 0, z);
     this.root.visible = !hidden;
     const gone = p.out > 0 ? (RULES.outTicks - p.out) / 60 : -1;
@@ -141,7 +168,11 @@ export class Doodle {
       this.crumple.rotation.set(Math.min(t, 1) * 5, 0, Math.min(t, 1) * 3);
     }
     this.tag.visible = p.out === 0;
-    this.tag.position.y = heightOf(p) / M + 0.28;
+    this.tag.position.y = heightOf(p) / M + 0.22;
+    this.label.health(p.hp);
+    // Tags shrink less with distance than people do, so you can still read them across the room.
+    const size = 0.55 + 0.17 * Math.hypot(seenFrom.x - x, seenFrom.z - z);
+    this.tag.scale.set(size, size * (160 / 512), 1);
 
     const moved = Math.hypot(x - this.last.x, z - this.last.y);
     this.last = { x, y: z };

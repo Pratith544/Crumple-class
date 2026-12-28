@@ -1,0 +1,360 @@
+import type { DataConnection, Peer } from 'peerjs';
+import type { BotLevel } from '../game/bot';
+import { cleanLook, cleanName, MOST, type Member } from '../game/cast';
+import { RULES_VERSION } from '../sim/replay';
+import type { Input } from '../sim/world';
+import { Kind, packPresses, packTalk, readPresses, readSteps, readTalk, WIRE } from './wire';
+
+export interface Me { name: string; look: number }
+
+/** What the screens show about a class. */
+export interface RoomView {
+  code: string;
+  hosting: boolean;
+  state: 'joining' | 'open' | 'closed';
+  /** Why it closed, in words for the player. */
+  problem: string;
+  people: { name: string; look: number; you: boolean; host: boolean; ping: number; relayed: boolean }[];
+  /** People and bots together. */
+  total: number;
+  level: BotLevel;
+  /** A match is on. */
+  playing: boolean;
+}
+
+/** What the game does when something happens in the class. */
+export interface RoomEvents {
+  change(): void;
+  /** Guest: the host has started a match, and you have this place in it. */
+  start(match: number, seed: number, cast: Member[], me: number): void;
+  steps(from: number, steps: Input[][], margin: number): void;
+  check(index: number, value: number): void;
+  /** Host: a guest's presses, a request for steps that got lost, and someone leaving their place. */
+  presses(place: number, from: number, inputs: Input[]): void;
+  need(place: number, from: number): void;
+  left(place: number): void;
+  /** Guest: the place now belongs to a bot. */
+  renamed(place: number, member: Member): void;
+}
+
+/** One way to reach one other computer. A person can have two at once: directly, and through the relay. */
+interface Link { relayed: boolean; ready: boolean; heard: number; send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
+
+interface Person { id: string; name: string; look: number; links: Link[]; place: number; ping: number; heard: number }
+
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PREFIX = 'crumple-class-1-';
+const GONE_AFTER = 12_000;
+const STALE_AFTER = 4_000;
+
+const random = (length: number, from: string) => Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => from[n % from.length]).join('');
+export const cleanCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+
+/** Where the relay lives: next to the page itself. */
+function relayAddress(): string | null {
+  if (import.meta.env.VITE_RELAY) return import.meta.env.VITE_RELAY as string;
+  if (typeof location === 'undefined' || !location.protocol.startsWith('http')) return null;
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`;
+}
+
+/** Free public servers that tell a browser its own address on the internet. */
+const ICE: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+
+function settings() {
+  const own = import.meta.env.VITE_MEETING as string | undefined; // host:port of your own PeerJS server
+  if (!own) return { config: { iceServers: ICE } };
+  const [host, port] = own.split(':');
+  return { host, port: Number(port), path: '/', secure: false, config: { iceServers: [] } };
+}
+
+/** A class that friends join with a code. The person who opened it is the host, and everyone else talks only to the host. */
+export class Room {
+  code: string;
+  state: RoomView['state'];
+  problem = '';
+  level: BotLevel = 'easy';
+  total = 4;
+  /** The number of the match being played, or 0. */
+  match = 0;
+  private matches = 0;
+  private id = random(8, 'abcdefghijklmnopqrstuvwxyz0123456789');
+  private people = new Map<string, Person>();
+  /** Guest: what the host last said about everyone. */
+  private told: RoomView['people'] = [];
+  private host: Person = { id: 'host', name: '', look: 0, links: [], place: 0, ping: 0, heard: 0 };
+  private started: { match: number; seed: number; cast: Member[] } | null = null;
+  private peer: Peer | null = null;
+  private socket: WebSocket | null = null;
+  private socketTried = 0;
+  private directTried = 0;
+  private nobody = 0;
+  private born = Date.now();
+  private pulsed = Date.now();
+  private clock: ReturnType<typeof setInterval>;
+
+  constructor(readonly hosting: boolean, code: string, private me: Me, private events: RoomEvents, private routes: 'both' | 'relay' | 'direct' = 'both', private relay = relayAddress()) {
+    this.code = hosting ? random(5, LETTERS) : code;
+    this.state = 'joining';
+    void this.meet();
+    this.connectRelay();
+    this.clock = setInterval(() => this.pulse(), 1000);
+  }
+
+  view(): RoomView {
+    const mine = { ...this.me, you: true, host: this.hosting, ping: 0, relayed: false };
+    const people = this.hosting
+      ? [mine, ...[...this.people.values()].map((p) => ({ name: p.name, look: p.look, you: false, host: false, ping: p.ping, relayed: this.best(p)?.relayed ?? false }))]
+      : this.told;
+    return { code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
+  }
+
+  leave() {
+    if (this.hosting) for (const p of this.people.values()) this.say(p, { t: 'bye' });
+    else this.say(this.host, { t: 'bye' });
+    // Give the goodbye a moment to get out.
+    clearInterval(this.clock);
+    this.state = 'closed';
+    const { peer, socket } = this;
+    setTimeout(() => { peer?.destroy(); socket?.close(); }, 250);
+  }
+
+  private close(problem: string) {
+    if (this.state === 'closed') return;
+    this.problem = problem;
+    this.leave();
+    this.events.change();
+  }
+
+  // ---------------------------------------------------------------- Host
+
+  setUp(level: BotLevel, total: number) { this.level = level; this.total = total; this.tellAll(); }
+
+  /** The people who will be in the next match, the host first. */
+  get players(): Me[] { return [this.me, ...[...this.people.values()].map(({ name, look }) => ({ name, look }))]; }
+
+  begin(seed: number, cast: Member[]) {
+    this.match = ++this.matches;
+    this.started = { match: this.match, seed, cast };
+    [...this.people.values()].forEach((p, i) => { p.place = i + 1; this.sayStart(p); });
+    this.tellAll();
+  }
+
+  finish() { this.match = 0; this.tellAll(); }
+
+  private sayStart(p: Person) { if (this.started && p.place > 0) this.say(p, { t: 'start', ...this.started, place: p.place }); }
+
+  sendSteps(place: number, bytes: Uint8Array<ArrayBuffer>) { for (const p of this.people.values()) if (p.place === place) this.best(p)?.send(bytes); }
+  sendCheck(index: number, value: number) { for (const p of this.people.values()) if (p.place > 0) this.say(p, { t: 'check', index, value }); }
+  get places() { return [...this.people.values()].map((p) => p.place).filter((p) => p > 0); }
+
+  rename(place: number, member: Member) { if (this.started) this.started.cast[place] = member; for (const p of this.people.values()) this.say(p, { t: 'renamed', place, member }); }
+
+  private tellAll() {
+    const { people, total, level, playing } = this.view();
+    [...this.people.values()].forEach((p, i) => this.say(p, { t: 'class', people: people.map((q, n) => ({ ...q, you: n === i + 1 })), total, level, playing }));
+    this.events.change();
+  }
+
+  private hear(id: string, link: Link, bytes: Uint8Array) {
+    if (this.state === 'closed') return;
+    link.heard = Date.now();
+    const person = this.people.get(id);
+    if (person) person.heard = Date.now();
+    if (bytes[0] === Kind.presses) {
+      if (person && person.place > 0 && bytes.length >= 5) { const { from, inputs } = readPresses(bytes); this.events.presses(person.place, from, inputs); }
+      return;
+    }
+    const m = bytes[0] === Kind.talk ? readTalk(bytes) : null;
+    if (!m) return;
+    if (m.t === 'hello') { this.welcome(id, link, m); return; }
+    // Someone who was away too long, such as a phone that slept, may simply come back in.
+    if (!person) { if (m.t === 'ping') link.send(packTalk({ t: 'who' })); return; }
+    if (m.t === 'ping') { link.send(packTalk({ t: 'pong', at: m.at })); if (this.match > 0 && person.place > 0 && m.match !== this.match) this.sayStart(person); }
+    if (m.t === 'pong' && typeof m.at === 'number') person.ping = Math.max(1, Math.min(9999, Math.round(performance.now() - m.at)));
+    if (m.t === 'need' && Number.isInteger(m.from) && person.place > 0) this.events.need(person.place, m.from as number);
+    if (m.t === 'bye') this.drop(person);
+  }
+
+  private welcome(id: string, link: Link, m: Record<string, unknown>) {
+    const no = (why: string) => { link.send(packTalk({ t: 'no', why })); };
+    if (m.wire !== WIRE || m.rules !== RULES_VERSION) { no('Your game and the host’s are different versions. Reload the page on both.'); return; }
+    const known = this.people.get(id);
+    if (!known && this.people.size + 1 >= MOST) { no('This class is full.'); return; }
+    const person = known ?? { id, name: '', look: 0, links: [], place: 0, ping: 0, heard: Date.now() };
+    person.name = cleanName(m.name) || 'Guest';
+    person.look = cleanLook(m.look);
+    person.links = [...person.links.filter((l) => l !== link && l.relayed !== link.relayed), link];
+    this.people.set(id, person);
+    if (this.total < this.people.size + 1) this.total = this.people.size + 1;
+    this.tellAll();
+  }
+
+  private drop(person: Person) {
+    if (!this.people.delete(person.id)) return;
+    person.links.forEach((l) => l.close());
+    if (person.place > 0 && this.match > 0) this.events.left(person.place);
+    this.tellAll();
+  }
+
+  // ---------------------------------------------------------------- Guest
+
+  sendPresses(from: number, inputs: Input[]) { this.best(this.host)?.send(packPresses(from, inputs)); }
+  sendNeed(from: number) { this.say(this.host, { t: 'need', from }); }
+
+  private hearHost(link: Link, bytes: Uint8Array) {
+    if (this.state === 'closed') return;
+    link.heard = this.host.heard = Date.now();
+    if (bytes[0] === Kind.steps) { if (bytes.length >= 7) { const { from, steps, margin } = readSteps(bytes); this.events.steps(from, steps, margin); } return; }
+    const m = bytes[0] === Kind.talk ? readTalk(bytes) : null;
+    if (!m) return;
+    if (m.t === 'ping') link.send(packTalk({ t: 'pong', at: m.at }));
+    if (m.t === 'who') this.hello(link);
+    if (m.t === 'no') this.close(typeof m.why === 'string' ? m.why.slice(0, 200) : 'You could not join this class.');
+    if (m.t === 'bye') this.close('The host closed the class.');
+    if (m.t === 'class' && Array.isArray(m.people)) {
+      this.state = 'open';
+      this.told = m.people.slice(0, MOST).map((p: Record<string, unknown>) => ({
+        name: cleanName(p?.name) || 'Guest', look: cleanLook(p?.look), you: p?.you === true, host: p?.host === true, ping: Number(p?.ping) || 0, relayed: p?.relayed === true,
+      }));
+      this.total = Math.max(2, Math.min(MOST, Number(m.total) || 4));
+      this.level = m.level === 'hard' || m.level === 'normal' ? m.level : 'easy';
+      this.hostPlaying = m.playing === true;
+      this.events.change();
+    }
+    if (m.t === 'start' && Number.isInteger(m.match) && Number.isInteger(m.seed) && Array.isArray(m.cast)) {
+      const cast = (m.cast as Record<string, unknown>[]).slice(0, MOST).map(readMember);
+      const place = Number(m.place);
+      if (m.match === this.match || !Number.isInteger(place) || place < 1 || place >= cast.length) return;
+      this.match = m.match as number;
+      this.hostPlaying = true;
+      this.events.start(this.match, m.seed as number, cast, place);
+      this.events.change();
+    }
+    if (m.t === 'check') this.events.check(Number(m.index), Number(m.value));
+    if (m.t === 'renamed' && Number.isInteger(m.place)) this.events.renamed(m.place as number, readMember(m.member as Record<string, unknown>));
+  }
+  /** Guest: the class is in a match, even if this guest came too late for it. */
+  hostPlaying = false;
+
+  // ---------------------------------------------------------------- Connections
+
+  /** The best way to reach someone right now: directly if that is working, otherwise through the relay. */
+  private best(p: Person): Link | undefined {
+    const now = Date.now();
+    const ready = p.links.filter((l) => l.ready);
+    return ready.find((l) => !l.relayed && now - l.heard < STALE_AFTER) ?? ready.find((l) => l.relayed) ?? ready[0];
+  }
+
+  private say(p: Person, message: object) { this.best(p)?.send(packTalk(message)); }
+
+  private hello(link: Link) { link.send(packTalk({ t: 'hello', wire: WIRE, rules: RULES_VERSION, ...this.me })); }
+
+  /** The direct way. A public PeerJS server introduces the two browsers, and after that they talk without it. */
+  private async meet() {
+    if (typeof RTCPeerConnection === 'undefined' || this.routes === 'relay') return;
+    this.directTried = Date.now();
+    try {
+      const { Peer } = await import('peerjs');
+      if (this.state === 'closed') return;
+      this.peer?.destroy();
+      const peer = (this.peer = this.hosting ? new Peer(PREFIX + this.code, settings()) : new Peer(settings()));
+      peer.on('open', () => {
+        if (this.hosting) { this.state = 'open'; this.events.change(); return; }
+        this.attach(peer.connect(PREFIX + this.code, { serialization: 'raw', reliable: true, metadata: this.id }));
+      });
+      if (this.hosting) peer.on('connection', (c) => this.attach(c));
+      peer.on('error', (e) => { if (e.type === 'peer-unavailable') this.nobody |= 1; });
+      peer.on('disconnected', () => { if (this.hosting && this.state !== 'closed' && !peer.destroyed) setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 2000); });
+    } catch { /* the relay may still work */ }
+  }
+
+  private attach(c: DataConnection) {
+    const id = String(c.metadata);
+    if (this.hosting && !/^[a-z0-9]{8}$/.test(id)) { c.close(); return; }
+    const link: Link = {
+      relayed: false, ready: false, heard: Date.now(),
+      send: (bytes) => { if (link.ready) try { void c.send(bytes); } catch { link.ready = false; } },
+      close: () => { link.ready = false; c.close(); },
+    };
+    c.on('open', () => { link.ready = true; link.heard = Date.now(); if (!this.hosting) { this.addToHost(link); this.hello(link); } });
+    c.on('data', (data) => {
+      const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+      if (!bytes || bytes.length === 0) return;
+      if (this.hosting) this.hear(id, link, bytes); else this.hearHost(link, bytes);
+    });
+    c.on('close', () => { link.ready = false; });
+    c.on('error', () => { link.ready = false; });
+  }
+
+  private addToHost(link: Link) { this.host.links = [...this.host.links.filter((l) => l.relayed !== link.relayed), link]; }
+
+  /** The way through the website's own server. It works on any network, but takes a little longer. */
+  private connectRelay() {
+    if (!this.relay || this.routes === 'direct' || this.state === 'closed') return;
+    this.socketTried = Date.now();
+    let socket: WebSocket;
+    try { socket = new WebSocket(`${this.relay}?role=${this.hosting ? 'host' : 'guest'}&class=${this.code}&id=${this.id}`); } catch { return; }
+    this.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    if (this.hosting) {
+      const links = new Map<string, Link>();
+      const latin = new TextDecoder('latin1');
+      socket.onopen = () => { if (this.state === 'joining') { this.state = 'open'; this.events.change(); } };
+      socket.onmessage = (e) => {
+        const all = new Uint8Array(e.data as ArrayBuffer);
+        if (all.length < 9) return;
+        const id = latin.decode(all.subarray(0, 8));
+        let link = links.get(id);
+        if (!link) {
+          const name = new TextEncoder().encode(id);
+          link = {
+            relayed: true, ready: true, heard: Date.now(), close: () => { links.delete(id); },
+            send: (bytes) => { if (socket.readyState !== WebSocket.OPEN) return; const out = new Uint8Array(bytes.length + 8); out.set(name); out.set(bytes, 8); socket.send(out); },
+          };
+          links.set(id, link);
+        }
+        this.hear(id, link, all.subarray(8));
+      };
+      socket.onclose = (e) => { for (const l of links.values()) l.ready = false; if (e.code === 4009) { this.code = random(5, LETTERS); this.events.change(); void this.meet(); } };
+      return;
+    }
+    const link: Link = { relayed: true, ready: false, heard: Date.now(), send: (bytes) => { if (socket.readyState === WebSocket.OPEN) socket.send(bytes); }, close: () => socket.close() };
+    socket.onopen = () => { link.ready = true; link.heard = Date.now(); this.addToHost(link); this.hello(link); };
+    socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); if (bytes.length > 0) this.hearHost(link, bytes); };
+    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) this.nobody |= 2; };
+  }
+
+  /** Once a second: say you are still here, notice who is not, and mend what has broken. */
+  private pulse() {
+    const now = Date.now();
+    // This computer or phone was asleep, so nobody could be heard. Start counting again.
+    if (now - this.pulsed > 4000) { this.host.heard = now; for (const p of this.people.values()) p.heard = now; }
+    this.pulsed = now;
+    const socketDown = !this.socket || this.socket.readyState > 1;
+    const beat = () => packTalk({ t: 'ping', at: performance.now(), match: this.match });
+    if (this.hosting) {
+      if (socketDown && now - this.socketTried > 2000) this.connectRelay();
+      if (this.state === 'joining' && now - this.born > 15_000) { this.close('Could not reach the internet to open a class. Check your connection and try again.'); return; }
+      for (const p of [...this.people.values()]) { p.links.forEach((l) => { if (l.ready) l.send(beat()); }); if (now - p.heard > GONE_AFTER) this.drop(p); }
+      if (this.people.size > 0) this.tellAll();
+      return;
+    }
+    const direct = this.host.links.find((l) => !l.relayed && l.ready && now - l.heard < STALE_AFTER);
+    this.host.links.forEach((l) => { if (l.ready) l.send(beat()); });
+    // The relay is only needed while there is no direct way.
+    if (direct && this.socket && !socketDown && now - this.born > 8000) this.socket.close();
+    if (!direct && socketDown && now - this.socketTried > 1500) this.connectRelay();
+    if (!direct && this.state === 'open' && now - this.directTried > 15_000) void this.meet();
+    if (this.state === 'joining') {
+      if (now - this.born > 4000 && this.nobody === 3) this.close(`There is no class with the code ${this.code}. Check the code, and that your friend still has the class open.`);
+      else if (now - this.born > 20_000) this.close(`Could not get into class ${this.code}. Check the code, or ask your friend to open a new class.`);
+    } else if (now - this.host.heard > GONE_AFTER) this.close('Lost the connection to the host. If they are on a phone, the game has to stay open on their screen.');
+  }
+}
+
+function readMember(m: Record<string, unknown>): Member {
+  const bot = m?.bot === true;
+  // Bot names are longer than people may choose, and a place taken over by a bot keeps the person's name in it.
+  const name = bot ? [...String(m?.name ?? '')].slice(0, 26).join('') : cleanName(m?.name);
+  return { name: name || 'Guest', look: cleanLook(m?.look), bot };
+}

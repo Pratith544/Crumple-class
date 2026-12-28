@@ -1,0 +1,215 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Bot } from '../src/game/bot';
+import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
+import { GuestMatch, HostMatch, stepsFrom } from '../src/net/match';
+import { Room, type RoomEvents } from '../src/net/room';
+import { packPresses, packSteps, readPresses, readSteps } from '../src/net/wire';
+import { shouldTopUp } from '../src/game/topup';
+import { M, metres } from '../src/sim/maths';
+import { verify } from '../src/sim/replay';
+import { createWorld, fingerprint, type Input } from '../src/sim/world';
+// @ts-expect-error plain JavaScript, because Vercel runs it as it is
+import relay from '../api/ws.js';
+
+/** Plays a whole online match on a pretend network. `delay` gives the steps a message takes to arrive. */
+function online(seed: number, guests: number, delay: () => number) {
+  const people = Array.from({ length: guests + 1 }, (_, i) => ({ name: `P${i}`, look: i }));
+  const cast = castFor(people, 4);
+  const host = new HostMatch(seed, cast, 'normal');
+  const sides = Array.from({ length: guests }, (_, i) => ({ match: new GuestMatch(seed, cast.length, i + 1), brain: new Bot(seed + 90 + i, i + 1, 'normal'), owed: 0, last: [0, 0] }));
+  const hostBrain = new Bot(seed + 80, 0, 'normal');
+  const post: { at: number; run: () => void }[] = [];
+  let now = 0;
+  let sent = 0;
+  let wrong = 0;
+  let looks = 0;
+  // Messages on one connection never overtake each other.
+  const send = (line: number[], way: number, run: () => void) => { line[way] = Math.max(line[way], now + delay()); post.push({ at: line[way], run }); };
+  for (; now < 14_000 && !(host.world.over && sides.every((s) => s.match.agreed.over)); now++) {
+    host.advance(hostBrain.think(host.world));
+    if (now % 2 === 1 || host.world.over) {
+      const count = host.world.tick - sent;
+      if (count > 0) {
+        const steps = stepsFrom(host.recorder, sent, count);
+        const from = sent;
+        sides.forEach((s, i) => { const bytes = packSteps(from, steps, host.margin(i + 1)); send(s.last, 0, () => { const m = readSteps(bytes); s.match.receive(m.from, m.steps, m.margin); }); });
+        sent = host.world.tick;
+      }
+    }
+    for (let i = post.length - 1; i >= 0; i--) if (post[i].at <= now) post.splice(i, 1).forEach((p) => p.run());
+    sides.forEach((s, i) => {
+      s.match.catchUp();
+      s.owed += s.match.pace(1 / 60);
+      while (s.owed >= 1) {
+        s.owed--;
+        const tick = s.match.world.tick;
+        const input: Input = s.brain.think(s.match.world);
+        s.match.advance(input);
+        if (s.match.world.tick === tick) continue;
+        const bytes = packPresses(tick, [input]);
+        send(s.last, 1, () => { const m = readPresses(bytes); host.take(i + 1, m.from, m.inputs); });
+      }
+      if (now > 300 && !host.world.over) { looks++; if (host.margin(i + 1) < 0) wrong++; }
+    });
+  }
+  return { host, sides, late: wrong / Math.max(1, looks) };
+}
+const uneven = (from: number, to: number) => { let n = 7; return () => { n = (n * 16807) % 2147483647; return from + (n % (to - from + 1)); }; };
+
+describe('an online match', () => {
+  it('is the same match for everyone, with a replay that proves it', () => {
+    for (const [seed, guests, delay] of [[1, 1, uneven(2, 2)], [2, 3, uneven(3, 6)], [3, 2, uneven(8, 14)], [4, 3, uneven(1, 20)]] as const) {
+      const { host, sides, late } = online(seed, guests, delay);
+      expect(host.world.over).toBe(true);
+      for (const s of sides) {
+        expect(fingerprint(s.match.agreed)).toBe(fingerprint(host.world));
+        expect(s.match.recorder.replay).toEqual(host.recorder.replay);
+        expect(verify(s.match.recorder.replay)).toEqual({ exact: true });
+      }
+      // Guests settle on being just early enough, so their presses nearly always count.
+      expect(late).toBeLessThan(0.05);
+    }
+  });
+
+  it('shows a guest almost exactly where they really are', () => {
+    const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 2);
+    const host = new HostMatch(5, cast, 'easy');
+    const guest = new GuestMatch(5, 2, 1);
+    const walk: Input = { buttons: 1, yaw: 40960, pitch: 0, slot: 0 };
+    const seen: number[] = [];
+    const real: number[] = [];
+    for (let i = 0; i < 6; i++) { guest.advance(walk); host.take(1, i, [walk]); }
+    for (let i = 0; i < 60; i++) {
+      const at = guest.world.tick; guest.advance(walk); host.take(1, at, [walk]); seen[guest.world.tick] = guest.world.players[1].x;
+      host.advance({ buttons: 0, yaw: 0, pitch: 0, slot: 0 }); real[host.world.tick] = host.world.players[1].x;
+      if (i % 5 === 4) { const from = guest.agreed.tick; guest.receive(from, stepsFrom(host.recorder, from, host.world.tick - from), 3); guest.catchUp(); }
+    }
+    for (let t = 10; t < 60; t++) expect(Math.abs(seen[t] - real[t])).toBeLessThan(M / 100);
+  });
+
+  it('fills in lost steps, stops guessing when nothing comes, and hands a place to a bot', () => {
+    const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 3);
+    const host = new HostMatch(9, cast, 'normal');
+    const guest = new GuestMatch(9, 3, 1);
+    const still: Input = { buttons: 0, yaw: 0, pitch: 0, slot: 0 };
+    for (let i = 0; i < 200; i++) { host.advance(still); guest.advance(still); }
+    expect(guest.waiting).toBe(true);
+    guest.receive(100, stepsFrom(host.recorder, 100, 100), 0);
+    guest.catchUp();
+    expect(guest.agreed.tick).toBe(0);
+    expect(guest.gap).toBe(0);
+    guest.receive(0, stepsFrom(host.recorder, 0, 100), 0);
+    guest.catchUp();
+    expect(guest.agreed.tick).toBe(200);
+    host.handToBot(1);
+    const before = host.world.players[1].x;
+    for (let i = 0; i < 240; i++) host.advance(still);
+    expect(host.world.players[1].x).not.toBe(before);
+    expect(verify(host.recorder.replay)).toEqual({ exact: true });
+  });
+});
+
+describe('auto reload', () => {
+  it('tops up when it is calm, and waits longer in the middle of a fight', () => {
+    const w = createWorld(1, 2);
+    const [me, other] = w.players;
+    Object.assign(me, { x: metres(8), y: metres(4), yaw: 0 });
+    Object.assign(other, { x: metres(6), y: metres(4) }); // behind me
+    expect(shouldTopUp(w, 0, 999)).toBe(false); // full
+    me.ammo[0] = 9;
+    expect(shouldTopUp(w, 0, 10)).toBe(false); // only just threw
+    expect(shouldTopUp(w, 0, 60)).toBe(true);
+    other.x = metres(10); // now in front of me
+    expect(shouldTopUp(w, 0, 60)).toBe(false);
+    expect(shouldTopUp(w, 0, 130)).toBe(true);
+    other.out = 50;
+    expect(shouldTopUp(w, 0, 60)).toBe(true);
+    me.reload[0] = 5;
+    expect(shouldTopUp(w, 0, 60)).toBe(false); // already reloading
+  });
+});
+
+describe('names', () => {
+  it('are different for everyone, and short', () => {
+    for (let i = 0; i < 200; i++) {
+      const cast = castFor([{ name: 'Sam', look: 2 }, { name: 'Sam', look: 2 }], 6);
+      expect(new Set(cast.map((c) => c.name)).size).toBe(6);
+      expect(cast.map((c) => c.bot)).toEqual([false, false, true, true, true, true]);
+    }
+    expect(new Set(BOT_NAMES).size).toBe(BOT_NAMES.length);
+    for (const n of BOT_NAMES) expect(n.length).toBeLessThanOrEqual(20);
+    expect(cleanName('  a\u202e\n b  ')).toBe('a b');
+    expect(cleanName('x'.repeat(99))).toHaveLength(16);
+    expect(cleanName(null)).toBe('');
+  });
+});
+
+describe('a class through the relay', () => {
+  let address = '';
+  beforeAll(async () => { await new Promise<void>((done) => (relay as Server).listen(0, '127.0.0.1', done)); address = `ws://127.0.0.1:${((relay as Server).address() as AddressInfo).port}/api/ws`; });
+  afterAll(() => { (relay as Server).closeAllConnections(); (relay as Server).close(); });
+
+  const until = async (test: () => boolean, what: string) => { for (let i = 0; i < 200; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`Waited too long: ${what}`); };
+  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, renamed() {} };
+
+  it('lets friends in, starts a match, carries it, and notices who leaves', async () => {
+    const heard: { place: number; from: number }[] = [];
+    const left: number[] = [];
+    const host = new Room(true, '', { name: 'Hosty', look: 0 }, { ...nothing, presses: (place, from) => heard.push({ place, from }), left: (p) => left.push(p) }, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class to open');
+    const starts: { cast: Member[]; me: number }[] = [];
+    const got: number[] = [];
+    const join = (name: string) => new Room(false, host.code, { name, look: 3 }, { ...nothing, start: (_m, _s, cast, me) => starts.push({ cast, me }), steps: (from) => got.push(from) }, 'relay', address);
+    const a = join('Ana');
+    await until(() => host.view().people.length === 2, 'Ana');
+    const b = join('Bo');
+    await until(() => host.view().people.length === 3 && b.view().state === 'open', 'Bo');
+    expect(b.view().people.map((p) => [p.name, p.you, p.host])).toEqual([['Hosty', false, true], ['Ana', false, false], ['Bo', true, false]]);
+
+    host.begin(42, castFor(host.players, 4));
+    await until(() => starts.length === 2, 'the start');
+    expect(starts.map((s) => s.me).sort()).toEqual([1, 2]);
+    expect(starts[0].cast.map((c) => c.name).slice(0, 3)).toEqual(['Hosty', 'Ana', 'Bo']);
+    const press: Input = { buttons: 17, yaw: 65535, pitch: -15000, slot: 3 };
+    a.sendPresses(120, [press]);
+    await until(() => heard.length > 0, 'the presses');
+    expect(heard[0]).toEqual({ place: 1, from: 120 });
+    for (const place of host.places) host.sendSteps(place, packSteps(7, [[press, press, press, press]], 2));
+    await until(() => got.length === 2, 'the steps');
+
+    // Too late for this match, so they wait for the next one.
+    const late = join('Late');
+    await until(() => late.view().state === 'open', 'Late');
+    expect(late.view().playing).toBe(true);
+    expect(starts).toHaveLength(2);
+    a.leave();
+    await until(() => left.length === 1, 'Ana leaving');
+    expect(left).toEqual([1]);
+    host.leave();
+    await until(() => b.view().state === 'closed' && late.view().state === 'closed', 'the class to close');
+    expect(b.view().problem).toMatch(/closed the class/);
+  }, 20_000);
+
+  it('gets through a dropped connection', async () => {
+    const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    const guest = new Room(false, host.code, { name: 'G', look: 1 }, nothing, 'relay', address);
+    await until(() => guest.view().state === 'open', 'the guest');
+    (guest as unknown as { socket: WebSocket }).socket.close();
+    (host as unknown as { socket: WebSocket }).socket.close();
+    await new Promise((r) => setTimeout(r, 6000));
+    expect(guest.view().state).toBe('open');
+    expect(host.view().people).toHaveLength(2);
+    host.setUp('hard', 6);
+    await until(() => guest.view().level === 'hard', 'news after the drop');
+    host.leave(); guest.leave();
+  }, 30_000);
+
+  it('turns away strangers', async () => {
+    const codes = await Promise.all(['role=guest&class=ZZZZZ&id=abcdefgh', 'role=host&class=bad&id=abcdefgh', 'role=host&class=ABCDE&id=x'].map((q) =>
+      new Promise<number>((done) => { const s = new WebSocket(`${address}?${q}`); s.onclose = (e) => done(e.code); })));
+    expect(codes).toEqual([4004, 4000, 4000]);
+  });
+});

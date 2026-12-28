@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 
-export const NAMES = ['You', 'Scribble', 'Doodle', 'Smudge'];
-export const COLOURS = ['#e2452f', '#2b7fd4', '#2f9e5b', '#8a4fc0'];
+/** One for each look. */
+export const SHIRTS = ['#e2452f', '#2b7fd4', '#2f9e5b', '#8a4fc0', '#ef7f1a', '#12a39a'];
+const HAIR = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f', '#3a2418', '#6f7f8f'];
+/** Name tags: real people are one colour and bots another, whatever they are wearing. */
+export const TEAM = { person: { fill: '#ffc933', text: '#2b2d42' }, bot: { fill: '#5546c8', text: '#ffffff' } };
 export const INK = '#2b2d42';
 const HAND = '"Schoolbell", "Comic Sans MS", cursive';
 
@@ -136,7 +139,7 @@ export const plainPaper = () => paint(256, 256, (c) => {
 });
 
 export const hair = (who: number) => paint(128, 128, (c, r) => {
-  const tone = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f'][who];
+  const tone = HAIR[who];
   c.fillStyle = '#fffdf7'; c.fillRect(0, 0, 128, 128); c.strokeStyle = tone; c.lineWidth = 9;
   for (let i = 0; i < 34; i++) { const x = r() * 128; c.beginPath(); c.moveTo(x, -5); c.lineTo(x + r() * 26 - 13, 133); c.stroke(); }
 });
@@ -144,7 +147,7 @@ export const hair = (who: number) => paint(128, 128, (c, r) => {
 /** Each doodle's face, drawn with a marker. The sore one is shown for a moment after a hit. */
 export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
   c.fillStyle = '#fffdf7'; c.fillRect(0, 0, 256, 256);
-  const tone = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f'][who];
+  const tone = HAIR[who];
   c.strokeStyle = tone; c.lineWidth = 11; c.lineCap = 'round';
   for (let i = 0; i < 24; i++) { const x = i * 11; c.beginPath(); c.moveTo(x, -4); c.lineTo(x + r() * 16 - 8, 34 + r() * 26); c.stroke(); }
   const dot = (x: number, y: number, size: number, fill: string) => { c.fillStyle = fill; c.beginPath(); c.arc(x, y, size, 0, 7); c.fill(); };
@@ -171,6 +174,16 @@ export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
   } else if (who === 2) {
     line(11, 70, 122, 86, 104, 102, 122); line(11, 154, 122, 170, 104, 186, 122);
     line(10, 88, 176, 128, 204, 168, 176); c.fillStyle = '#ef6f7f'; c.beginPath(); c.ellipse(140, 202, 17, 23, 0, 0, 7); c.fill(); line(5, 140, 192, 141, 200, 140, 214);
+  } else if (who === 4) {
+    // Big round eyes looking up, and a gap in the teeth
+    dot(86, 122, 25, '#fff'); dot(170, 122, 25, '#fff'); c.lineWidth = 6; for (const x of [86, 170]) { c.beginPath(); c.arc(x, 122, 25, 0, 7); c.stroke(); } dot(92, 113, 11, INK); dot(176, 113, 11, INK);
+    line(8, 62, 88, 86, 78, 108, 90); line(8, 148, 90, 170, 78, 194, 88);
+    c.fillStyle = INK; c.beginPath(); c.moveTo(84, 172); c.quadraticCurveTo(128, 232, 172, 172); c.fill(); c.fillStyle = '#fff'; c.fillRect(104, 173, 18, 15); c.fillRect(134, 173, 18, 15);
+  } else if (who === 5) {
+    // Half asleep, with a moustache drawn on in pen
+    c.fillStyle = '#e6eef3'; for (const x of [86, 170]) { c.beginPath(); c.arc(x, 124, 24, 0, Math.PI); c.fill(); c.lineWidth = 9; c.beginPath(); c.moveTo(x - 28, 124); c.lineTo(x + 28, 124); c.stroke(); dot(x, 134, 8, INK); }
+    c.lineWidth = 11; c.beginPath(); c.moveTo(128, 172); c.bezierCurveTo(108, 156, 84, 172, 74, 186); c.moveTo(128, 172); c.bezierCurveTo(148, 156, 172, 172, 182, 186); c.stroke();
+    line(8, 110, 208, 128, 202, 148, 210);
   } else {
     dot(88, 128, 12, INK); dot(168, 128, 17, INK); dot(173, 122, 5, '#fff'); line(12, 64, 100, 86, 104, 108, 114); line(12, 148, 92, 170, 76, 196, 88);
     line(10, 96, 188, 132, 200, 164, 176); for (let i = 0; i < 12; i++) { c.globalAlpha = 0.25; dot(58 + r() * 30, 178 + r() * 24, 9, INK); } c.globalAlpha = 1;
@@ -198,7 +211,39 @@ export const noise = (text: string, colour: string) => paint(512, 320, (c) => {
   c.lineWidth = 16; c.strokeStyle = INK; c.strokeText(text, 0, 0); c.fillStyle = '#fff'; c.fillText(text, 0, 0);
 });
 
-export const label = (text: string, colour: string) => paint(256, 64, (c) => {
-  c.font = `44px ${HAND}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 10; c.lineJoin = 'round';
-  c.strokeStyle = '#fff'; c.strokeText(text, 128, 34); c.fillStyle = colour; c.fillText(text, 128, 34);
-});
+/** The name above someone's head, on a tag in their team's colour, with their health under it. */
+export function nameTag(name: string, bot: boolean) {
+  const { fill, text } = bot ? TEAM.bot : TEAM.person;
+  let shown = -1;
+  const draw = (c: Ctx, hp: number) => {
+    c.clearRect(0, 0, 512, 160);
+    c.textBaseline = 'middle'; c.textAlign = 'left'; c.lineJoin = 'round';
+    let size = 62; c.font = `${size}px ${HAND}`;
+    const icon = bot ? 62 : 0;
+    while (c.measureText(name).width > 440 - icon && size > 20) c.font = `${--size}px ${HAND}`;
+    const wide = c.measureText(name).width + icon + 48;
+    const left = 256 - wide / 2;
+    c.fillStyle = fill; c.strokeStyle = '#fffdf7'; c.lineWidth = 8;
+    c.beginPath(); c.roundRect(left, 8, wide, 82, 24); c.fill(); c.stroke();
+    if (bot) {
+      // A small robot, so that the colour is not the only sign
+      const x = left + 48; c.strokeStyle = text; c.fillStyle = text; c.lineWidth = 5;
+      c.beginPath(); c.roundRect(x - 21, 38, 42, 34, 8); c.moveTo(x, 38); c.lineTo(x, 26); c.stroke();
+      c.beginPath(); c.arc(x, 23, 5, 0, 7); c.arc(x - 9, 53, 5, 0, 7); c.arc(x + 9, 53, 5, 0, 7); c.fill();
+    }
+    c.fillStyle = text; c.fillText(name, left + 24 + icon, 52);
+    c.fillStyle = INK; c.beginPath(); c.roundRect(106, 104, 300, 42, 14); c.fill();
+    c.fillStyle = '#fffdf7'; c.beginPath(); c.roundRect(113, 111, 286, 28, 8); c.fill();
+    if (hp > 0) { c.fillStyle = hp > 60 ? '#2f9e5b' : hp > 30 ? '#ef9a1a' : '#d23822'; c.beginPath(); c.roundRect(113, 111, Math.max(12, 286 * hp / 100), 28, 8); c.fill(); }
+  };
+  const map = paint(512, 160, (c) => draw(c, 100));
+  map.generateMipmaps = false; map.minFilter = THREE.LinearFilter;
+  return { map, health(hp: number) { if (hp === shown) return; shown = hp; draw((map.image as HTMLCanvasElement).getContext('2d')!, hp); map.needsUpdate = true; } };
+}
+
+const drawn = new Map<number, string>();
+/** A look's face as a picture for the screens. */
+export function portrait(look: number): string {
+  if (!drawn.has(look)) drawn.set(look, (face(look).image as HTMLCanvasElement).toDataURL());
+  return drawn.get(look)!;
+}

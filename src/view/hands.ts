@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ERASER, PAPER, PENCIL, RULES, SHARPENER, SUPPLIES, type Player } from '../sim/world';
 import { ball, eraser, linedPaper, pencil, ruler, sharpener } from './items';
-import { COLOURS, crayon, INK, plainPaper } from './papers';
+import { SHIRTS, crayon, INK, plainPaper } from './papers';
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
@@ -58,7 +58,7 @@ export class Hands {
   wear(who: number) {
     if (who === this.who) return;
     this.who = who;
-    const map = crayon(COLOURS[who], who % 2 === 1);
+    const map = crayon(SHIRTS[who], who % 2 === 1);
     this.sleeves.forEach((s) => { s.map = map; s.needsUpdate = true; });
   }
 

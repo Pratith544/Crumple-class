@@ -1,0 +1,108 @@
+import { useState } from 'react';
+import type { BotLevel } from '../game/bot';
+import { MOST } from '../game/cast';
+import { cleanCode, type RoomView } from '../net/room';
+import { portrait } from '../view/papers';
+
+export const SITE = 'https://crumple-class.vercel.app/';
+/** Inside another page, or opened as a file, the browser does not allow the connections that friends need. */
+export const canGoOnline = location.protocol.startsWith('http') && window.self === window.top;
+
+const invited = canGoOnline ? cleanCode(new URLSearchParams(location.search).get('class') ?? '') : '';
+export const invite = invited.length === 5 ? invited : null;
+let pending = invite;
+/** An invite counts once, so neither a reload nor the next visit to this page goes back to an old class. */
+export const forgetInvite = () => { if (pending) history.replaceState(null, '', location.pathname); pending = null; };
+
+export function Friends({ enter, back }: { enter: (code: string | null) => void; back: () => void }) {
+  const [code, setCode] = useState(pending ?? '');
+  const [asked, setAsked] = useState(pending !== null);
+  if (!canGoOnline) return (
+    <>
+      <h2>Play with friends</h2>
+      <p>This copy of the game can only play against bots. To play with friends, open <a href={SITE} target="_blank" rel="noreferrer">crumple-class.vercel.app</a>.</p>
+      <button onClick={back}>Back</button>
+    </>
+  );
+  if (asked) return (
+    <>
+      <h2>You’re invited to class {code}</h2>
+      <p>Pick a name and a face, then go in.</p>
+      <button className="main" onClick={() => { setAsked(false); enter(code); }}>Join the class</button>
+      <button className="link" onClick={back}>Not now</button>
+    </>
+  );
+  return (
+    <>
+      <h2>Play with friends</h2>
+      <p>Open a class and send your friends the link, or type in the code of a friend’s class.</p>
+      <button className="main" onClick={() => enter(null)}>Open a new class</button>
+      <form className="join" onSubmit={(e) => { e.preventDefault(); if (code.length === 5) enter(code); }}>
+        <label htmlFor="code">Class code</label>
+        <input id="code" value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="5 letters" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+        <button disabled={code.length !== 5}>Join</button>
+      </form>
+      <button className="link" onClick={back}>Back</button>
+    </>
+  );
+}
+
+export function Lobby({ room, levels, setUp, start, leave }: {
+  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, total: number) => void; start: () => void; leave: () => void;
+}) {
+  const [copied, setCopied] = useState('');
+  const link = `${location.origin}${location.pathname}?class=${room.code}`;
+  const send = async () => {
+    // Phones have a share sheet, which is the quickest way into a chat.
+    if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: 'Crumple Class', text: `Join my paper fight! Class code ${room.code}`, url: link }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(link); setCopied('Link copied. Send it to your friends.'); } catch { setCopied(link); }
+  };
+  if (room.state === 'closed') return (
+    <>
+      <h2>Class closed</h2>
+      <p role="alert">{room.problem}</p>
+      <button className="main" onClick={leave}>Back</button>
+    </>
+  );
+  if (room.state === 'joining') return (
+    <>
+      <h2>{room.hosting ? 'Opening a class…' : `Joining ${room.code}…`}</h2>
+      <p role="status">This can take a few seconds.</p>
+      <button onClick={leave}>Cancel</button>
+    </>
+  );
+  const people = room.people.length;
+  const bots = Math.max(0, room.total - people);
+  const host = room.people.find((p) => p.host)?.name ?? 'the host';
+  return (
+    <>
+      <h2>Class {room.code}</h2>
+      <ul className="people">
+        {room.people.map((p, i) => (
+          <li key={i}><img src={portrait(p.look)} alt="" width="36" height="36" /><b>{p.name}{p.you ? ' (you)' : ''}</b><span>{p.host ? 'host' : p.ping > 0 ? `${p.ping} ms${p.relayed ? ', relayed' : ''}` : ''}</span></li>
+        ))}
+      </ul>
+      {room.hosting ? (
+        <>
+          <button onClick={send}>Invite friends</button>
+          {copied && <p className="small copied" role="status">{copied}</p>}
+          <div className="bots">
+            <span id="bots">Bots</span>
+            <div className="choice" role="group" aria-labelledby="bots">
+              {Array.from({ length: MOST - people + 1 }, (_, n) => n).filter((n) => n + people >= 2).map((n) => (
+                <button key={n} aria-pressed={bots === n} onClick={() => setUp(room.level, people + n)}>{n}</button>
+              ))}
+            </div>
+          </div>
+          {bots > 0 && <div className="choice" role="group" aria-label="How good the bots are">
+            {levels.map((l) => <button key={l.id} aria-pressed={room.level === l.id} onClick={() => setUp(l.id, room.total)}>{l.name}</button>)}
+          </div>}
+          <button className="main" onClick={start}>Start the paper fight</button>
+        </>
+      ) : <p role="status">{room.playing ? 'A match is on. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
+      <button className="link" onClick={leave}>{room.hosting ? 'Close the class' : 'Leave the class'}</button>
+    </>
+  );
+}

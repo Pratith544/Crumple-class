@@ -2,14 +2,15 @@ import * as THREE from 'three';
 import { M, TURN } from '../sim/maths';
 import { LUNCH_SPOTS } from '../sim/room';
 import type { GameEvent } from '../sim/step';
-import { ERASER, eyeOf, PAPER, PENCIL, RULES, SUPPLIES, TICKS, type World } from '../sim/world';
+import type { Member } from '../game/cast';
+import { ERASER, eyeOf, PAPER, PENCIL, RULES, SUPPLIES, TICKS, type Flying, type World } from '../sim/world';
 import { Bits } from './bits';
 import { buildClassroom, type Classroom } from './classroom';
 import { Doodle } from './doodle';
 import { Hands } from './hands';
 import { flying, lunchbox } from './items';
 import { Noises } from './noises';
-import { COLOURS } from './papers';
+import { SHIRTS } from './papers';
 
 export interface Pose { x: number; y: number; yaw: number; pitch: number; eye: number }
 export interface Moment { players: Pose[]; flying: Map<number, [number, number, number]> }
@@ -18,9 +19,12 @@ const angle = (a: number) => (a / TURN) * Math.PI * 2;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const mixAngle = (a: number, b: number, t: number) => a + (((((b - a) & 65535) + 32768) % 65536) - 32768) * t;
 
+/** While an online guess is being corrected, an id can briefly mean something else, so the owner and kind count too. */
+const keyOf = (f: Flying) => f.id * 64 + f.owner * 8 + f.kind;
+
 export const capture = (w: World): Moment => ({
   players: w.players.map((p) => ({ x: p.x, y: p.y, yaw: p.yaw, pitch: p.pitch, eye: eyeOf(p) })),
-  flying: new Map(w.flying.map((f) => [f.id, [f.x, f.y, f.z]])),
+  flying: new Map(w.flying.map((f) => [keyOf(f), [f.x, f.y, f.z]])),
 });
 
 /** Draws the classroom. It reads the world and never changes it. */
@@ -29,7 +33,8 @@ export class View {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(72, 1, 0.05, 80);
   private room: Classroom;
-  private doodles: Doodle[];
+  private doodles: Doodle[] = [];
+  private cast: Member[] = [];
   private hands = new Hands();
   private bits: Bits;
   private noises: Noises;
@@ -50,14 +55,22 @@ export class View {
     this.renderer.autoClear = false;
     this.room = buildClassroom(this.scene);
     if (phone) this.room.sun.shadow.mapSize.set(1024, 1024);
-    this.doodles = COLOURS.map((_, i) => new Doodle(i));
     this.bits = new Bits(this.scene, calm);
     this.noises = new Noises(this.scene, calm);
-    this.doodles.forEach((d) => this.scene.add(d.root));
     this.scene.add(this.lunch);
     this.camera.rotation.order = 'YXZ';
     this.resize();
   }
+
+  /** Puts these classmates in the room. */
+  setCast(cast: Member[]) {
+    this.doodles.forEach((d) => { this.scene.remove(d.root); d.dispose(); });
+    this.cast = cast;
+    this.doodles = cast.map((c) => new Doodle(c));
+    this.doodles.forEach((d) => this.scene.add(d.root));
+  }
+  rename(who: number, member: Member) { this.cast[who] = member; this.doodles[who]?.call(member); }
+  private shirt(who: number) { return SHIRTS[this.cast[who]?.look ?? 0]; }
 
   destroy() { this.renderer.dispose(); this.renderer.forceContextLoss(); }
 
@@ -96,7 +109,7 @@ export class View {
       switch (e.type) {
         case 'throw': this.doodles[e.who].threw(); if (e.who === eyes) this.hands.threw(); break;
         case 'land': {
-          const f = this.air.get(e.id)?.mesh;
+          const f = [...this.air].find(([key, a]) => key >> 6 === e.id && a.kind === e.kind)?.[1].mesh;
           if (e.kind === PAPER) { const v = f ? new THREE.Vector3(0, 0, 1).applyQuaternion(f.quaternion) : new THREE.Vector3(); this.bits.drop(...at!, e.axis === 0 ? -v.x : v.x, e.axis === 1 ? -v.z : v.z); }
           else if (e.kind === PENCIL && f) this.bits.stick(...at!, new THREE.Vector3(0, 0, -1).applyQuaternion(f.quaternion));
           else if (e.kind === ERASER) this.bits.burst(...at!, 5, 0.8, 0.03, ['#ef8f9b', '#fff']);
@@ -106,7 +119,7 @@ export class View {
         case 'burst': this.bits.burst(...at!, 70, 5, 0.09, ['#f1cd98', '#e6b877', '#f7b92b', '#e2452f'], 1.6); this.bits.puff(...at!, '#ffe3b0'); break;
         case 'bat': this.bits.burst(...at!, 10, 2.4, 0.04, ['#ffe58a', '#ffffff'], 0.5); break;
         case 'hit':
-          if (e.who !== eyes) this.bits.burst(...at!, e.head ? 14 : 7, 2, 0.06, ['#fffdf7', COLOURS[e.who]], 0.8);
+          if (e.who !== eyes) this.bits.burst(...at!, e.head ? 14 : 7, 2, 0.06, ['#fffdf7', this.shirt(e.who)], 0.8);
           if (e.who !== e.by) {
             const from = w.players[e.by]; const to = w.players[e.who];
             this.doodles[e.who].ouch(to.x - from.x, to.y - from.y, this.calm ? 0.3 : Math.min(1.25, 0.55 + e.damage / 60), e.how === 4, e.head || e.damage >= 30);
@@ -115,8 +128,8 @@ export class View {
           if (e.who === eyes) this.shake = Math.min(1, this.shake + 0.5);
           break;
         case 'shielded': this.bits.burst(...at!, 5, 1.4, 0.04, ['#ffffff'], 0.4); break;
-        case 'out': this.bits.burst(...at!, 34, 3.4, 0.1, ['#fffdf7', COLOURS[e.who], '#fffdf7'], 1.5); break;
-        case 'back': this.bits.burst(...at!, 14, 2, 0.07, ['#fffdf7', COLOURS[e.who]], 0.7); break;
+        case 'out': this.bits.burst(...at!, 34, 3.4, 0.1, ['#fffdf7', this.shirt(e.who), '#fffdf7'], 1.5); break;
+        case 'back': this.bits.burst(...at!, 14, 2, 0.07, ['#fffdf7', this.shirt(e.who)], 0.7); break;
         case 'lunch': this.bits.burst(...at!, 16, 2, 0.05, ['#55a86b', '#e8573f', '#ffffff'], 0.8); break;
       }
     }
@@ -126,7 +139,7 @@ export class View {
    * `eyes` is the player to look through, or -1 for the menu's view of the whole room.
    * `look` is your live mouse direction, so turning never waits for the next step.
    */
-  draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number) {
+  draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number, slide?: { x: number; y: number; yaw: number }[]) {
     this.pace(seconds);
     this.time += seconds;
     const poses = w.players.map((p, i): Pose => {
@@ -136,18 +149,20 @@ export class View {
         x: mix(a.x, p.x, part), y: mix(a.y, p.y, part), yaw: mixAngle(a.yaw, p.yaw, part), pitch: mix(a.pitch, p.pitch, part), eye: mix(a.eye, eyeOf(p), part),
       };
     });
+    slide?.forEach((s, i) => { poses[i].x += s.x; poses[i].y += s.y; poses[i].yaw += s.yaw; });
     this.doodles.forEach((d, i) => {
       const p = w.players[i];
-      if (p) d.show(p, poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time);
+      if (p) d.show(p, poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time, this.camera.position);
       else d.root.visible = false;
     });
 
     const seen = new Set<number>();
     for (const f of w.flying) {
-      seen.add(f.id);
-      let a = this.air.get(f.id);
-      if (!a) { a = { mesh: flying(f.kind), kind: f.kind }; this.air.set(f.id, a); this.scene.add(a.mesh); }
-      const [x0, y0, z0] = before.flying.get(f.id) ?? [f.x - f.vx, f.y - f.vy, f.z - f.vz];
+      const key = keyOf(f);
+      seen.add(key);
+      let a = this.air.get(key);
+      if (!a) { a = { mesh: flying(f.kind), kind: f.kind }; this.air.set(key, a); this.scene.add(a.mesh); }
+      const [x0, y0, z0] = before.flying.get(key) ?? [f.x - f.vx, f.y - f.vy, f.z - f.vz];
       const m = a.mesh;
       const age = SUPPLIES[f.kind].life - f.life + part;
       // It leaves from the eye, so slide it out from the throwing hand for the first moments.
@@ -192,7 +207,7 @@ export class View {
       c.position.set(pose.x / M, mix(pose.eye / M, 0.22, down) + Math.abs(Math.sin(this.step)) * bob, pose.y / M);
       c.rotation.set(angle(pitch) * (1 - down) + down * 0.25 + (Math.random() - 0.5) * jolt, -angle(yaw) - Math.PI / 2, down * 0.7 + (Math.random() - 0.5) * jolt);
       if (me.out === 0) {
-        this.hands.wear(eyes);
+        this.hands.wear(this.cast[eyes]?.look ?? 0);
         const turnX = angle(((((yaw - this.last.yaw) % TURN) + TURN * 1.5) % TURN) - TURN / 2);
         const shaving = this.hands.show(me, seconds, turnX, angle(pitch - this.last.pitch), Math.min(1.2, speed), this.calm);
         if (shaving && Math.random() < seconds * 26) {

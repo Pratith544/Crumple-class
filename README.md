@@ -1,6 +1,8 @@
 # Crumple Class
 
-A silly first-person paper fight in a classroom, for one player against three bots. TypeScript, React and Three.js.
+A silly first-person paper fight in a classroom, against bots or with up to five friends. TypeScript, React and Three.js.
+
+Play it at https://crumple-class.vercel.app
 
 ## Run it
 
@@ -19,6 +21,8 @@ You need Node.js 22 or newer.
 | `src/game` | Bots, mouse and keyboard, sound, and `session.ts`, which runs a match. |
 | `src/view` | Everything 3D: classroom, characters, hands, paper mess. It reads the match and never changes it. |
 | `src/ui` | The React screens. |
+| `src/net` | Playing with friends: classes and codes (`room.ts`), keeping everyone in step (`match.ts`), and the message format (`wire.ts`). |
+| `api/ws.js` | The relay. It runs on Vercel. |
 
 ## How the replay works
 
@@ -33,10 +37,28 @@ After each match the game replays it in the background and compares the two once
 
 ## Easy things to change
 
-- Names and shirt colours: top of `src/view/papers.ts`
+- Bot names: `src/game/cast.ts`
+- Name tag colours for people and bots, and shirt colours: top of `src/view/papers.ts`
+- When auto reload starts: `src/game/topup.ts`
 - Damage, reloads, match length, score to win: `SUPPLIES` and `RULES` in `src/sim/world.ts`
 - Desks and shelves: `THINGS` in `src/sim/room.ts`
 - How good the bots are: `src/game/bot.ts`
+
+## How playing with friends works
+
+One player opens a class and is its host. The host's browser decides what everyone pressed at each step and sends out only that, and every browser works out the same match from it.
+Guests also run a few steps ahead with their own presses, so their own moves feel instant. The picture is corrected when the host's answer arrives.
+
+There are two routes, tried at the same time:
+
+1. **Direct.** The free public PeerJS server introduces the browsers, and then they talk to each other. This is the quicker one. Players in a class can technically see each other's IP address this way.
+2. **Relay.** `api/ws.js` on Vercel passes messages along, for networks that do not allow a direct connection. `vercel.json` places it in Mumbai (`bom1`). Move it closer to you if you all live elsewhere.
+
+If a friend cannot get in, both of you can open the game's address with `?check` at the end.
+If the host leaves, the class closes. If a guest leaves in the middle of a match, a bot takes over their place.
+
+To try it on your own computer, run `npm run relay` in one terminal and `npm run dev` in another, then open two browser windows.
+Raise `WIRE` in `src/net/wire.ts` when the messages change.
 
 ## On a phone
 

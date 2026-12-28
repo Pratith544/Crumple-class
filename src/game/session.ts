@@ -1,11 +1,16 @@
-import { inputsAt, lengthOf, Recorder, verify, type Replay, type Verdict } from '../sim/replay';
+import { GuestMatch, HostMatch, stepsFrom } from '../net/match';
+import { Room, type Me, type RoomView } from '../net/room';
+import { LONGEST, packSteps } from '../net/wire';
+import { inputsAt, lengthOf, verify, type Recorder, type Replay, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { createWorld, RULES, SUPPLIES, TICKS, type World } from '../sim/world';
+import { Button, createWorld, fingerprint, IDLE, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
 import { towards } from './aim';
 import { Bot, type BotLevel } from './bot';
+import { castFor, type Member } from './cast';
 import { Controls } from './input';
 import { Sound } from './sound';
+import { shouldTopUp } from './topup';
 
 export type Phase = 'menu' | 'play' | 'over' | 'replay';
 export interface Note { id: number; by: number; who: number; how: number; at: number }
@@ -15,7 +20,10 @@ export interface Status {
   phase: Phase;
   paused: boolean;
   secondsLeft: number;
+  cast: Member[];
   scores: number[];
+  /** Your own place in the match, and the place you are looking from. */
+  mine: number;
   eyes: number;
   me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean } | null;
   notes: Note[];
@@ -26,6 +34,13 @@ export interface Status {
   verdict: Verdict | null;
   progress: number;
   ended: boolean;
+  /** Playing, but the mouse is not captured yet, because the browser wants a click first. */
+  loose: boolean;
+  /** Online: nothing has come from the host for a while. */
+  waiting: boolean;
+  room: RoomView | null;
+  /** Counts finished matches, so each one is added to your profile once. */
+  finished: number;
 }
 
 const STEP = 1 / TICKS;
@@ -34,14 +49,20 @@ const STEP = 1 / TICKS;
 export class Session {
   readonly sound = new Sound();
   readonly controls: Controls;
+  autoReload = true;
+  private sinceThrow = 0;
   private view: View;
   private world!: World;
   private before!: Moment;
+  private cast: Member[] = [];
   private phase: Phase = 'menu';
-  private bots: (Bot | null)[] = [];
-  private recorder: Recorder | null = null;
+  private bots: Bot[] = [];
+  private host: HostMatch | null = null;
+  private guest: GuestMatch | null = null;
+  private room: Room | null = null;
   private replay: Replay | null = null;
   private verdict: Verdict | null = null;
+  private mine = 0;
   private eyes = -1;
   private paused = false;
   private speed = 1;
@@ -53,8 +74,14 @@ export class Session {
   private noteId = 0;
   private taken = 0;
   private lastOut: Status['lastOut'] = null;
+  private finished = 0;
   private sent = '';
+  /** Host: the first step not sent yet. Guest: presses not sent yet, and when missing steps were last asked for. */
+  private sentUpTo = 0;
+  private unsent: { from: number; inputs: Input[] } = { from: 0, inputs: [] };
+  private quiet = 0;
   private watcher: ResizeObserver;
+  private ticker: Worker | null = null;
 
   constructor(canvas: HTMLCanvasElement, private onStatus: (s: Status) => void) {
     this.view = new View(canvas, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -68,18 +95,31 @@ export class Session {
 
   destroy() {
     cancelAnimationFrame(this.frame);
+    this.ticker?.terminate();
+    this.room?.leave();
     this.watcher.disconnect();
     this.controls.destroy();
     this.view.destroy();
     document.removeEventListener('visibilitychange', this.hidden);
   }
 
-  private hidden = () => { if (document.hidden) this.pause(true); };
+  /** An online match cannot stop for one person, so it keeps running when you switch to another tab. */
+  private hidden = () => {
+    if (document.hidden) this.pause(true);
+    if (document.hidden && this.room && !this.ticker) {
+      // A background tab draws nothing and slows its timers down, but a worker's timer keeps its pace.
+      try {
+        this.ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'], { type: 'text/javascript' })));
+        this.ticker.onmessage = () => { if (document.hidden) this.run(performance.now(), false); };
+      } catch { /* the match goes on when they come back */ }
+    } else if (!document.hidden) { this.ticker?.terminate(); this.ticker = null; }
+  };
 
-  private begin(seed: number, phase: Phase, eyes: number) {
-    this.world = createWorld(seed, 4);
+  private begin(seed: number, cast: Member[], phase: Phase, eyes: number, world = createWorld(seed, cast.length)) {
+    this.world = world;
     this.before = capture(this.world);
-    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, lastOut: null });
+    if (cast !== this.cast) { this.cast = cast; this.view.setCast(cast); }
+    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, lastOut: null, speed: 1, quiet: 0 });
     this.view.clear();
   }
 
@@ -87,30 +127,95 @@ export class Session {
   menu() {
     const seed = freshSeed();
     this.controls.stop();
+    this.host = this.guest = null;
     this.bots = [0, 1, 2, 3].map((i) => new Bot(seed + i, i, 'normal'));
-    this.recorder = null;
-    this.speed = 1;
-    this.begin(seed, 'menu', -1);
+    this.begin(seed, castFor([], 4), 'menu', -1);
   }
 
   /** Call from a click, because the browser only gives up the mouse pointer then. */
-  start(level: BotLevel) {
-    const seed = freshSeed();
-    this.bots = [null, ...[1, 2, 3].map((i) => new Bot(seed + i, i, level))];
-    this.recorder = new Recorder(seed, 4);
+  start(level: BotLevel, me: Me) { this.play(freshSeed(), castFor([me], 4), 0, level); }
+
+  private play(seed: number, cast: Member[], mine: number, level: BotLevel | null) {
     this.replay = this.verdict = null;
-    this.speed = 1;
-    this.begin(seed, 'play', 0);
-    this.controls.face(this.world.players[0].yaw);
+    this.mine = mine;
+    this.sentUpTo = 0;
+    this.unsent = { from: 0, inputs: [] };
+    this.host = level ? new HostMatch(seed, cast, level) : null;
+    this.guest = level ? null : new GuestMatch(seed, cast.length, mine);
+    this.begin(seed, cast, 'play', mine, this.host?.world ?? this.guest!.world);
+    this.controls.face(this.world.players[mine].yaw);
     this.controls.start();
     this.sound.wake();
     setTimeout(() => this.sound.bell(), 60);
   }
 
+  // ---------------------------------------------------------------- Playing with friends
+
+  /** Opens a class as its host, or goes into a friend's. */
+  enter(me: Me, code: string | null) {
+    this.room?.leave();
+    this.sound.wake();
+    this.room = new Room(code === null, code ?? '', me, {
+      change: () => { if (this.room?.state === 'closed' && this.guest && this.phase === 'play') this.menu(); },
+      start: (_, seed, cast, mine) => this.play(seed, cast, mine, null),
+      steps: (from, steps, margin) => { this.guest?.receive(from, steps, margin); this.quiet = 0; },
+      check: (index, value) => this.guest?.check(index, value),
+      presses: (place, from, inputs) => this.host?.take(place, from, inputs),
+      need: (place, from) => this.resend(place, from),
+      left: (place) => this.takeOver(place),
+      renamed: (place, member) => { if (this.cast[place]) this.view.rename(place, (this.cast[place] = member)); },
+    });
+  }
+
+  leaveRoom() {
+    this.room?.leave();
+    this.room = null;
+    this.menu();
+  }
+
+  setUpRoom(level: BotLevel, total: number) { this.room?.setUp(level, total); }
+
+  /** Host: starts the match for everyone in the class. */
+  startRoom() {
+    const room = this.room;
+    if (!room?.hosting) return;
+    const seed = freshSeed();
+    const cast = castFor(room.players, Math.max(room.total, 2));
+    room.begin(seed, cast);
+    this.play(seed, cast, 0, room.level);
+  }
+
+  private takeOver(place: number) {
+    if (!this.host || !this.cast[place]) return;
+    this.host.handToBot(place);
+    const member: Member = { ...this.cast[place], name: `${this.cast[place].name}’s ghost`, bot: true };
+    this.view.rename(place, (this.cast[place] = member));
+    this.room?.rename(place, member);
+  }
+
+  /** Host: sends everyone the newest steps. */
+  private tellSteps(force: boolean) {
+    const { host, room } = this;
+    if (!host || !room || !room.hosting) return;
+    const count = host.world.tick - this.sentUpTo;
+    if (count < 1 || (count < 2 && !force)) return;
+    const steps = stepsFrom(host.recorder, this.sentUpTo, count);
+    for (const place of room.places) room.sendSteps(place, packSteps(this.sentUpTo, steps, host.margin(place)));
+    this.sentUpTo = host.world.tick;
+  }
+
+  private resend(place: number, from: number) {
+    if (!this.host || from < 0) return;
+    const upTo = Math.min(this.host.world.tick, from + LONGEST * 5);
+    for (let at = from; at < upTo; at += LONGEST) this.room?.sendSteps(place, packSteps(at, stepsFrom(this.host.recorder, at, Math.min(LONGEST, upTo - at)), this.host.margin(place)));
+  }
+
+  // ---------------------------------------------------------------- Replay
+
   watch() {
     if (!this.replay) return;
     this.controls.stop();
-    this.begin(this.replay.seed, 'replay', 0);
+    this.begin(this.replay.seed, this.cast, 'replay', this.mine);
   }
 
   look(eyes: number) { this.eyes = eyes; }
@@ -121,7 +226,7 @@ export class Session {
     while (this.world.tick < lengthOf(this.replay)) step(this.world, inputsAt(this.replay, this.world.tick));
     this.before = capture(this.world);
     this.view.clear();
-    Object.assign(this, { phase: 'over', eyes: 0, paused: false, speed: 1 });
+    Object.assign(this, { phase: 'over', eyes: this.mine, paused: false, speed: 1 });
   }
 
   pause(paused: boolean) {
@@ -130,71 +235,135 @@ export class Session {
     this.paused = paused;
   }
 
+  // ---------------------------------------------------------------- The loop
+
   private loop = (now: number) => {
     this.frame = requestAnimationFrame(this.loop);
+    this.run(now, true);
+  };
+
+  private run(now: number, drawing: boolean) {
     // After a long gap, such as a hidden tab, carry on from here and don't race to catch up.
     const seconds = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    const moving = this.paused ? 0 : seconds * (this.phase === 'replay' ? this.speed : 1);
+    const { guest } = this;
+    const online = this.phase === 'play' && this.room !== null;
+    const moving = this.paused && !online ? 0 : seconds * (this.phase === 'replay' ? this.speed : 1);
     if (this.phase === 'play' && !this.paused) this.controls.turn(seconds);
-    this.owed += moving;
+    const agreed = this.phase === 'play' && guest ? this.hearNews(guest, seconds) : [];
+    this.owed += moving * (this.phase === 'play' && guest ? guest.pace(seconds) : 1);
     while (this.owed >= STEP) { this.owed -= STEP; this.advance(); }
+    if (agreed.length > 0) this.happened(agreed, guest!.agreed);
+    if (!drawing) return;
     const live = this.phase === 'play' && !this.world.over;
-    this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving);
+    if (guest && this.phase === 'play') {
+      guest.smooth(seconds);
+      this.view.draw(guest.shown(), this.before, guest.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, guest.slide);
+    } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving);
     this.report();
-  };
+  }
+
+  /** Guest: takes in what the host has sent since the last frame. */
+  private hearNews(guest: GuestMatch, seconds: number): GameEvent[] {
+    this.quiet += seconds;
+    const behind = guest.gap !== null || guest.waiting;
+    if (behind && this.quiet > 0.25) { this.room?.sendNeed(guest.agreed.tick); this.quiet = 0; }
+    const events = guest.catchUp();
+    this.world = guest.world;
+    this.before = capture(guest.previous);
+    return events;
+  }
 
   private advance() {
     const w = this.world;
-    this.before = capture(w);
-    if (w.over || (this.phase === 'replay' && w.tick >= lengthOf(this.replay!))) {
+    const ended = this.guest && this.phase === 'play' ? this.guest.agreed.over : w.over;
+    if (ended || (this.phase === 'replay' && w.tick >= lengthOf(this.replay!))) {
+      this.before = capture(w);
       this.overFor++;
       if (this.phase === 'menu' && this.overFor > 200) this.menu();
       if (this.phase === 'play' && this.overFor > 80) this.finish();
       return;
     }
-    if (this.phase === 'play' && this.controls.touch) this.helpAim();
-    const inputs = this.phase === 'replay' ? inputsAt(this.replay!, w.tick) : this.bots.map((b) => b?.think(w) ?? this.controls.read());
-    const events = step(w, inputs);
-    if (this.phase === 'play') this.recorder!.add(inputs, w);
+    if (this.phase === 'play') { this.advancePlay(); return; }
+    this.before = capture(w);
+    const inputs = this.phase === 'replay' ? inputsAt(this.replay!, w.tick) : this.bots.map((b) => b.think(w));
+    this.happened(step(w, inputs), w);
+  }
+
+  private advancePlay() {
+    const w = this.world;
+    if (this.controls.touch && !this.paused) this.helpAim();
+    const presses = this.paused ? { ...IDLE, yaw: Math.round(this.controls.yaw) & 65535, slot: this.controls.slot } : this.controls.read();
+    this.sinceThrow = presses.buttons & (Button.throw | Button.ruler) ? 0 : this.sinceThrow + 1;
+    if (this.autoReload && presses.slot === w.players[this.mine].slot && shouldTopUp(w, this.mine, this.sinceThrow)) presses.buttons |= Button.reload;
+    if (this.guest) {
+      const at = w.tick;
+      const events = this.guest.advance(presses);
+      if (this.guest.world.tick > at) {
+        this.before = capture(this.guest.previous);
+        if (this.unsent.inputs.length === 0) this.unsent.from = at;
+        this.unsent.inputs.push(presses);
+        if (this.unsent.inputs.length >= 2) { this.room?.sendPresses(this.unsent.from, this.unsent.inputs); this.unsent = { from: 0, inputs: [] }; }
+      }
+      this.happened(events, this.guest.world);
+      return;
+    }
+    this.before = capture(w);
+    const events = this.host!.advance(presses);
+    if (this.room) {
+      this.tellSteps(w.over);
+      const { checks } = this.host!.recorder.replay;
+      if (w.tick % TICKS === 0) this.room.sendCheck(checks.length - 1, fingerprint(w));
+    }
+    this.happened(events, w);
+  }
+
+  /** Sounds, effects and messages for things that happened in the match. */
+  private happened(events: GameEvent[], w: World) {
     this.view.events(events, this.eyes, w);
-    if (this.phase === 'play' || this.phase === 'replay') { this.sound.play(events, this.eyes, w.players); this.notice(events); }
-    if (events.length === 0) return;
-    const back = events.find((e) => e.type === 'back' && e.who === 0);
-    if (back && this.phase === 'play') this.controls.face(w.players[0].yaw);
+    if (this.phase === 'menu') return;
+    this.sound.play(events, this.eyes, w.players);
+    this.notice(events, w);
+    if (this.phase === 'play' && events.some((e) => e.type === 'back' && e.who === this.mine)) this.controls.face(w.players[this.mine].yaw);
   }
 
   /** Thumbs are less exact than a mouse, so on a touch screen the aim leans towards someone you nearly have. */
   private helpAim() {
     const c = this.controls;
-    if (!c.looking || this.world.players[0].out > 0) return;
-    const off = towards(this.world, 0, c.yaw, c.pitch, c.slot);
+    if (!c.looking || this.world.players[this.mine].out > 0) return;
+    const off = towards(this.world, this.mine, c.yaw, c.pitch, c.slot);
     const pull = c.throwing ? 0.16 : 0.04;
     if (off) c.nudge(off.yaw * pull, off.pitch * pull);
   }
 
-  private notice(events: GameEvent[]) {
+  private notice(events: GameEvent[], w: World) {
     for (const e of events) {
       if (e.type === 'hit' && e.who === this.eyes) this.taken++;
       if (e.type !== 'out') continue;
-      this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: this.world.tick }].slice(-4);
+      this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick }].slice(-4);
       if (e.who === this.eyes) this.lastOut = { by: e.by, how: e.how };
     }
-    if (this.notes.length && this.world.tick - this.notes[0].at > 5 * TICKS) this.notes = this.notes.slice(1);
+    if (this.notes.length && w.tick - this.notes[0].at > 5 * TICKS) this.notes = this.notes.slice(1);
   }
 
   private finish() {
-    this.replay = this.recorder!.replay;
-    this.verdict = verify(this.replay);
+    const recorder: Recorder = (this.host ?? this.guest)!.recorder;
+    this.replay = recorder.replay;
+    this.verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : verify(this.replay);
+    if (this.guest) { this.world = this.guest.agreed; this.before = capture(this.world); }
     this.phase = 'over';
+    this.finished++;
     this.controls.stop();
+    if (this.room?.hosting) this.room.finish();
   }
 
   private report() {
-    const w = this.world;
+    const guest = this.phase === 'play' ? this.guest : null;
+    const w = guest ? guest.shown() : this.world;
     const p = w.players[this.eyes];
+    const room = this.room?.view() ?? null;
     const status: Status = {
-      phase: this.phase, paused: this.paused, eyes: this.eyes,
+      phase: this.phase, paused: this.paused, mine: this.mine, eyes: this.eyes, cast: this.cast, room, finished: this.finished,
       secondsLeft: Math.ceil((RULES.matchTicks - w.tick) / TICKS),
       scores: w.players.map((q) => q.score),
       me: p ? {
@@ -202,7 +371,9 @@ export class Session {
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / SUPPLIES[i].reload) * 24) / 24 : 0)),
       } : null,
       notes: this.notes, taken: this.taken, lastOut: this.lastOut,
-      winner: w.winner, verdict: this.verdict, ended: w.over,
+      winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
+      loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
+      waiting: guest?.waiting ?? false,
       progress: this.phase === 'replay' ? Math.round((w.tick / lengthOf(this.replay!)) * 500) / 500 : 0,
     };
     const text = JSON.stringify(status);

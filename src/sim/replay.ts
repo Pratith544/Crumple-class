@@ -21,7 +21,7 @@ export class Recorder {
     this.replay = { version: RULES_VERSION, seed, players, inputs: [], checks: [] };
   }
   add(inputs: Input[], after: World) {
-    for (const i of inputs) this.replay.inputs.push(i.buttons, i.yaw, i.pitch, i.slot);
+    for (const i of inputs) this.replay.inputs.push(i.buttons, i.yaw, i.pitch + 0, i.slot);
     if (after.tick % TICKS === 0 || after.over) this.replay.checks.push(fingerprint(after));
   }
 }

@@ -70,6 +70,9 @@ export class Controls {
     } catch { /* play on without it */ }
   }
 
+  /** The mouse is being used to look around, and cannot leave the game. */
+  get locked() { return document.pointerLockElement === this.canvas; }
+
   face(yaw: number) { this.yaw = yaw; this.pitch = 0; this.slot = 0; }
 
   /** Turning with the arrow keys happens smoothly, once per drawn frame. */

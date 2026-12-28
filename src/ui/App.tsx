@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BotLevel } from '../game/bot';
+import type { Member } from '../game/cast';
 import { Session, type Note, type Status } from '../game/session';
 import { RULES, SUPPLIES } from '../sim/world';
-import { COLOURS, NAMES } from '../view/papers';
+import { forgetInvite, Friends, invite, Lobby } from './Class';
 import { SupplyIcon } from './icons';
+import { loadProfile, ProfileCard, saveProfile } from './Profile';
 import { Touch } from './Touch';
+import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
 const SPEEDS = [0.5, 1, 2];
 const WITH = ['a pencil', 'a paper ball', 'an eraser', 'a sharpener', 'a ruler'];
 const SAVED = 'crumple-class';
 
-function saved(): { sensitivity: number; level: BotLevel } {
-  try { return { sensitivity: 1, level: 'easy', ...JSON.parse(localStorage.getItem(SAVED) ?? '{}') }; } catch { return { sensitivity: 1, level: 'easy' }; }
+function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
+  const usual = { sensitivity: 1, level: 'easy' as BotLevel, autoReload: true };
+  try { return { ...usual, ...JSON.parse(localStorage.getItem(SAVED) ?? '{}') }; } catch { return usual; }
 }
 
 export function App() {
@@ -21,9 +25,12 @@ export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [level, setLevel] = useState<BotLevel>(() => saved().level);
   const [sensitivity, setSensitivity] = useState(() => saved().sensitivity);
+  const [autoReload, setAutoReload] = useState(() => saved().autoReload);
   const [sound, setSound] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
+  const [profile, setProfile] = useState(loadProfile);
+  const [page, setPage] = useState<'home' | 'friends'>(invite ? 'friends' : 'home');
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -35,9 +42,20 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (session.current) session.current.controls.sensitivity = sensitivity;
-    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level })); } catch { /* private window */ }
-  }, [sensitivity, level]);
+    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.autoReload = autoReload; }
+    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, autoReload })); } catch { /* private window */ }
+  }, [sensitivity, level, autoReload]);
+
+  useEffect(() => saveProfile(profile), [profile]);
+
+  // Add each finished match to the profile once.
+  const finished = status?.finished ?? 0;
+  const counted = useRef(0);
+  useEffect(() => {
+    if (!status || finished === counted.current) return;
+    counted.current = finished;
+    setProfile((p) => ({ ...p, played: p.played + 1, won: p.won + (status.winner === status.mine ? 1 : 0), crumpled: p.crumpled + status.scores[status.mine] }));
+  }, [finished, status]);
 
   // Laptops with a touch screen can do both, so go by what was used last.
   useEffect(() => {
@@ -59,11 +77,16 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [phase, paused]);
 
-  const start = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.start(level); }, [level]);
+  const start = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.start(level, profile); }, [level, profile]);
+  const room = status?.room ?? null;
+  const enter = (code: string | null) => { forgetInvite(); session.current?.enter({ name: profile.name, look: profile.look }, code); };
+  const startRoom = () => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.startRoom(); };
+  const leaveRoom = () => { session.current?.leaveRoom(); setPage('friends'); };
+  const cast = status?.cast ?? [];
   const changeSpeed = (s: number) => { setSpeed(s); session.current?.setSpeed(s); };
   const watch = () => { changeSpeed(1); session.current?.watch(); };
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
-  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} />;
+  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} autoReload={autoReload} setAutoReload={setAutoReload} />;
 
   if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.</p></main>;
 
@@ -74,41 +97,53 @@ export function App() {
       {status && (phase === 'play' || phase === 'replay') && <Hud status={status} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.slot = i; } : undefined} />}
       {phase === 'play' && !paused && !status?.ended && touch && <Touch controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
-      {phase === 'menu' && (
+      {phase === 'menu' && status && (
         <Page>
-          <h1>Crumple Class</h1>
-          <p>The teacher is out for three minutes. Crumple {RULES.winScore} classmates before the bell.</p>
-          <div className="choice" role="group" aria-label="How good the others are">
-            {LEVELS.map((l) => <button key={l.id} aria-pressed={level === l.id} onClick={() => setLevel(l.id)}>{l.name}</button>)}
-          </div>
-          <button className="main" onClick={start}>Start the paper fight</button>
-          {touch && <FullScreen />}
-          <Keys touch={touch} />
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, total) => session.current?.setUpRoom(l, total)} start={startRoom} leave={leaveRoom} />
+            : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
+              <>
+                <h1>Crumple Class</h1>
+                <p>The teacher is out for three minutes. Crumple {RULES.winScore} classmates before the bell.</p>
+                <ProfileCard profile={profile} change={setProfile} />
+                <button className="main" onClick={start}>Play against bots</button>
+                <div className="choice" role="group" aria-label="How good the bots are">
+                  {LEVELS.map((l) => <button key={l.id} aria-pressed={level === l.id} onClick={() => setLevel(l.id)}>{l.name}</button>)}
+                </div>
+                <button onClick={() => setPage('friends')}>Play with friends</button>
+                {touch && <FullScreen />}
+                <details><summary>How to play</summary><Keys touch={touch} /></details>
+              </>
+            )}
         </Page>
       )}
 
       {phase === 'play' && paused && (
         <Page>
-          <h2>Paused</h2>
+          <h2>{room ? 'Taking a break' : 'Paused'}</h2>
+          {room && <p>The match carries on without you.</p>}
           <button className="main" onClick={(e) => { e.currentTarget.blur(); session.current?.pause(false); }}>Back to class</button>
           {settings}
           {touch && <FullScreen />}
           <Keys touch={touch} />
-          <button className="link" onClick={() => session.current?.menu()}>Leave this match</button>
+          <button className="link" onClick={() => (room ? leaveRoom() : session.current?.menu())}>{!room ? 'Leave this match' : room.hosting ? 'Close the class for everyone' : 'Leave the class'}</button>
         </Page>
       )}
 
       {phase === 'over' && status && (
         <Page>
-          <h2>{status.winner < 0 ? 'It’s a tie' : status.winner === 0 ? 'Top of the class' : `${NAMES[status.winner]} wins`}</h2>
+          <h2>{status.winner < 0 ? 'It’s a tie' : status.winner === status.mine ? 'Top of the class' : `${cast[status.winner]?.name} wins`}</h2>
           <ol className="marks">
             {status.scores.map((score, who) => ({ score, who })).sort((a, b) => b.score - a.score).map(({ score, who }) => (
-              <li key={who}><b style={{ color: COLOURS[who] }}>{NAMES[who]}</b><span>{score}</span></li>
+              <li key={who}><Who member={cast[who]} />{who === status.mine && <em>you</em>}<span>{score}</span></li>
             ))}
           </ol>
-          <button className="main" onClick={start}>Play again</button>
+          {!room ? <button className="main" onClick={start}>Play again</button>
+            : room.state === 'closed' ? <p role="alert">{room.problem}</p>
+              : room.hosting ? <button className="main" onClick={startRoom}>Start the next match</button>
+                : <p role="status">Waiting for {room.people.find((p) => p.host)?.name ?? 'the host'} to start the next match.</p>}
           <button onClick={watch}>Watch the replay</button>
-          <button className="link" onClick={() => session.current?.menu()}>Back to the start</button>
+          {room?.state === 'open' ? <button className="link" onClick={() => session.current?.menu()}>Back to the class</button>
+            : <button className="link" onClick={() => (room ? leaveRoom() : session.current?.menu())}>Back to the start</button>}
           {status.verdict && (status.verdict.exact
             ? <p className="small">Replay checked: it matches the match exactly.</p>
             : <p className="small bad">Replay check failed at {(status.verdict.tick / 60).toFixed(1)} seconds. {status.verdict.reason}</p>)}
@@ -121,7 +156,7 @@ export function App() {
             : <button className="main" onClick={() => session.current?.pause(!paused)}>{paused ? 'Play' : 'Pause'}</button>}
           <div className="track" role="progressbar" aria-label="Replay progress" aria-valuenow={Math.round(status.progress * 100)}><i style={{ width: `${status.progress * 100}%` }} /></div>
           <label>See through <select value={status.eyes} onChange={(e) => session.current?.look(Number(e.target.value))}>
-            {NAMES.map((n, i) => <option key={n} value={i}>{n}</option>)}<option value={-1}>The whole room</option>
+            {cast.map((c, i) => <option key={i} value={i}>{c.name}</option>)}<option value={-1}>The whole room</option>
           </select></label>
           <div className="choice" role="group" aria-label="Speed">{SPEEDS.map((s) => <button key={s} aria-pressed={speed === s} onClick={() => changeSpeed(s)}>{s}×</button>)}</div>
           <button onClick={() => session.current?.leaveReplay()}>Close replay</button>
@@ -135,12 +170,15 @@ function Page({ children }: { children: React.ReactNode }) {
   return <div className="page">{children}</div>;
 }
 
-function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch }: { touch: boolean; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
+function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, autoReload, setAutoReload }: { touch: boolean; autoReload: boolean; setAutoReload: (on: boolean) => void; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
   return (
     <div className="settings">
       <label htmlFor="speed">{touch ? 'Turning speed' : 'Mouse speed'}</label>
       <input id="speed" type="range" min={0.3} max={2.5} step={0.1} value={sensitivity} onChange={(e) => setSensitivity(Number(e.target.value))} />
-      <button aria-pressed={sound} onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button>
+      <div className="toggles">
+        <button onClick={() => setAutoReload(!autoReload)}>{autoReload ? 'Auto reload on' : 'Auto reload off'}</button>
+        <button onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button>
+      </div>
     </div>
   );
 }
@@ -172,7 +210,7 @@ function Keys({ touch }: { touch: boolean }) {
       <div><dt>Mouse</dt><dd>look, click to throw</dd></div>
       <div><dt>W A S D</dt><dd>walk</dd></div>
       <div><dt>1 to 4</dt><dd>choose what to throw</dd></div>
-      <div><dt>R</dt><dd>reload</dd></div>
+      <div><dt>R</dt><dd>reload (it also happens by itself)</dd></div>
       <div><dt>Right click or F</dt><dd>ruler: slap, or bat things back</dd></div>
       <div><dt>Shift</dt><dd>duck behind a desk</dd></div>
     </dl>
@@ -180,23 +218,24 @@ function Keys({ touch }: { touch: boolean }) {
 }
 
 function Hud({ status, replay, onChoose }: { status: Status; replay: boolean; onChoose?: (slot: number) => void }) {
-  const { me, eyes } = status;
+  const { me, eyes, cast } = status;
   const time = Math.max(0, status.secondsLeft);
   const reloading = me ? me.reload[me.slot] : 0;
   return (
     <div className="hud">
       <ul className="register">
-        {status.scores.map((s, i) => <li key={i} className={i === eyes ? 'mine' : ''}><i style={{ background: COLOURS[i] }} />{NAMES[i]}<b>{s}</b></li>)}
+        {status.scores.map((s, i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{s}</b></li>)}
       </ul>
       <time className={time <= 15 ? 'low' : ''}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</time>
-      <ul className="notes" aria-live="polite">{status.notes.map((n) => <li key={n.id}><Told note={n} /></li>)}</ul>
+      <ul className="notes" aria-live="polite">{status.notes.map((n) => <li key={n.id}><Told note={n} cast={cast} /></li>)}</ul>
 
       {me && me.out === 0 && (
         <>
           <div className="cross" aria-hidden="true" />
           {reloading > 0 && <div className="reload"><span>{SUPPLIES[me.slot].reloading}…</span><i style={{ width: `${reloading * 100}%` }} /></div>}
           <div className="health" role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
-            <span className={me.hp <= 30 ? 'low' : ''} style={{ width: `${me.hp}%` }} /><b>{me.hp}</b>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6z" /></svg>
+            <div><span className={me.hp <= 30 ? 'low' : me.hp <= 60 ? 'half' : ''} style={{ width: `${me.hp}%` }} /></div><b>{me.hp}</b>
           </div>
           <ul className="supplies">
             {SUPPLIES.map((s, i) => (
@@ -211,16 +250,16 @@ function Hud({ status, replay, onChoose }: { status: Status; replay: boolean; on
       {status.taken > 0 && me && <div key={status.taken} className="ouch" aria-hidden="true" />}
       {me && me.out > 0 && status.lastOut && (
         <div className="outed">
-          <strong>{status.lastOut.by === eyes ? 'You crumpled yourself' : `Crumpled by ${NAMES[status.lastOut.by]}`}</strong>
+          <strong>{status.lastOut.by === eyes ? 'You crumpled yourself' : `Crumpled by ${cast[status.lastOut.by]?.name}`}</strong>
           <span>with {WITH[status.lastOut.how]}. Unfolding in {me.out}</span>
         </div>
       )}
+      {status.waiting ? <p className="hint" role="status">Waiting for the host…</p> : status.loose && !status.ended && <p className="hint">Click to look around with your mouse</p>}
       {replay && <strong className="stamp">Replay</strong>}
     </div>
   );
 }
 
-function Told({ note: { by, who, how } }: { note: Note }) {
-  const name = (i: number) => <b style={{ color: COLOURS[i] }}>{NAMES[i]}</b>;
-  return by === who ? <>{name(who)} got caught by their own {WITH[how].split(' ').slice(1).join(' ')}</> : <>{name(by)} crumpled {name(who)} with {WITH[how]}</>;
+function Told({ note: { by, who, how }, cast }: { note: Note; cast: Member[] }) {
+  return by === who ? <><Who member={cast[who]} /> got caught by their own {WITH[how].split(' ').slice(1).join(' ')}</> : <><Who member={cast[by]} /> crumpled <Who member={cast[who]} /> with {WITH[how]}</>;
 }

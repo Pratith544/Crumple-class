@@ -8,6 +8,7 @@ import { buildClassroom, type Classroom } from './classroom';
 import { Doodle } from './doodle';
 import { Hands } from './hands';
 import { flying, lunchbox } from './items';
+import { Noises } from './noises';
 import { COLOURS } from './papers';
 
 export interface Pose { x: number; y: number; yaw: number; pitch: number; eye: number }
@@ -31,6 +32,7 @@ export class View {
   private doodles: Doodle[];
   private hands = new Hands();
   private bits: Bits;
+  private noises: Noises;
   private air = new Map<number, { mesh: THREE.Object3D; kind: number }>();
   private lunch = lunchbox();
   private last = { x: 0, y: 0, yaw: 0, pitch: 0 };
@@ -50,6 +52,7 @@ export class View {
     if (phone) this.room.sun.shadow.mapSize.set(1024, 1024);
     this.doodles = COLOURS.map((_, i) => new Doodle(i));
     this.bits = new Bits(this.scene, calm);
+    this.noises = new Noises(this.scene, calm);
     this.doodles.forEach((d) => this.scene.add(d.root));
     this.scene.add(this.lunch);
     this.camera.rotation.order = 'YXZ';
@@ -81,12 +84,13 @@ export class View {
 
   clear() {
     this.bits.clear();
+    this.noises.clear();
     this.air.forEach((a) => this.scene.remove(a.mesh));
     this.air.clear();
     this.shake = 0;
   }
 
-  events(events: GameEvent[], eyes: number) {
+  events(events: GameEvent[], eyes: number, w: World) {
     for (const e of events) {
       const at = 'z' in e ? [e.x / M, e.z / M, e.y / M] as const : 'x' in e ? [e.x / M, 0.8, e.y / M] as const : null;
       switch (e.type) {
@@ -103,6 +107,11 @@ export class View {
         case 'bat': this.bits.burst(...at!, 10, 2.4, 0.04, ['#ffe58a', '#ffffff'], 0.5); break;
         case 'hit':
           if (e.who !== eyes) this.bits.burst(...at!, e.head ? 14 : 7, 2, 0.06, ['#fffdf7', COLOURS[e.who]], 0.8);
+          if (e.who !== e.by) {
+            const from = w.players[e.by]; const to = w.players[e.who];
+            this.doodles[e.who].ouch(to.x - from.x, to.y - from.y, this.calm ? 0.3 : Math.min(1.25, 0.55 + e.damage / 60), e.how === 4, e.head || e.damage >= 30);
+            if (e.by === eyes || eyes < 0) this.noises.pop(...at!, e.how, e.head, to.out > 0);
+          }
           if (e.who === eyes) this.shake = Math.min(1, this.shake + 0.5);
           break;
         case 'shielded': this.bits.burst(...at!, 5, 1.4, 0.04, ['#ffffff'], 0.4); break;
@@ -194,6 +203,7 @@ export class View {
       this.last = { x: pose.x, y: pose.y, yaw, pitch };
     }
     c.updateProjectionMatrix();
+    this.noises.move(seconds, c.position);
     this.renderer.clear();
     this.renderer.render(this.scene, c);
     if (me && me.out === 0) { this.renderer.clearDepth(); this.renderer.render(this.hands.scene, this.hands.camera); }

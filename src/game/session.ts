@@ -19,9 +19,7 @@ export interface Status {
   eyes: number;
   me: { hp: number; slot: number; ammo: number[]; reload: number[]; out: number; shielded: boolean } | null;
   notes: Note[];
-  /** Counts up with every hit you land or take, so the screen can react to each one. */
-  landed: number;
-  landedBig: boolean;
+  /** Counts up with every hit you take, so the screen can react to each one. */
   taken: number;
   lastOut: { by: number; how: number } | null;
   winner: number;
@@ -53,8 +51,6 @@ export class Session {
   private overFor = 0;
   private notes: Note[] = [];
   private noteId = 0;
-  private landed = 0;
-  private landedBig = false;
   private taken = 0;
   private lastOut: Status['lastOut'] = null;
   private sent = '';
@@ -83,7 +79,7 @@ export class Session {
   private begin(seed: number, phase: Phase, eyes: number) {
     this.world = createWorld(seed, 4);
     this.before = capture(this.world);
-    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], landed: 0, taken: 0, lastOut: null });
+    Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, lastOut: null });
     this.view.clear();
   }
 
@@ -161,7 +157,7 @@ export class Session {
     const inputs = this.phase === 'replay' ? inputsAt(this.replay!, w.tick) : this.bots.map((b) => b?.think(w) ?? this.controls.read());
     const events = step(w, inputs);
     if (this.phase === 'play') this.recorder!.add(inputs, w);
-    this.view.events(events, this.eyes);
+    this.view.events(events, this.eyes, w);
     if (this.phase === 'play' || this.phase === 'replay') { this.sound.play(events, this.eyes, w.players); this.notice(events); }
     if (events.length === 0) return;
     const back = events.find((e) => e.type === 'back' && e.who === 0);
@@ -179,7 +175,6 @@ export class Session {
 
   private notice(events: GameEvent[]) {
     for (const e of events) {
-      if (e.type === 'hit' && e.by === this.eyes && e.who !== this.eyes) { this.landed++; this.landedBig = this.world.players[e.who].hp <= 0; }
       if (e.type === 'hit' && e.who === this.eyes) this.taken++;
       if (e.type !== 'out') continue;
       this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: this.world.tick }].slice(-4);
@@ -206,7 +201,7 @@ export class Session {
         hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0,
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / SUPPLIES[i].reload) * 24) / 24 : 0)),
       } : null,
-      notes: this.notes, landed: this.landed, landedBig: this.landedBig, taken: this.taken, lastOut: this.lastOut,
+      notes: this.notes, taken: this.taken, lastOut: this.lastOut,
       winner: w.winner, verdict: this.verdict, ended: w.over,
       progress: this.phase === 'replay' ? Math.round((w.tick / lengthOf(this.replay!)) * 500) / 500 : 0,
     };

@@ -194,7 +194,6 @@ function Hud({ status, replay, onChoose }: { status: Status; replay: boolean; on
       {me && me.out === 0 && (
         <>
           <div className="cross" aria-hidden="true" />
-          {status.landed > 0 && <svg key={status.landed} className={status.landedBig ? 'tick big' : 'tick'} viewBox="0 0 40 40" aria-hidden="true"><path d="M8 21 L17 31 L34 7" /></svg>}
           {reloading > 0 && <div className="reload"><span>{SUPPLIES[me.slot].reloading}…</span><i style={{ width: `${reloading * 100}%` }} /></div>}
           <div className="health" role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
             <span className={me.hp <= 30 ? 'low' : ''} style={{ width: `${me.hp}%` }} /><b>{me.hp}</b>

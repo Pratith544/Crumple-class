@@ -141,8 +141,8 @@ export const hair = (who: number) => paint(128, 128, (c, r) => {
   for (let i = 0; i < 34; i++) { const x = r() * 128; c.beginPath(); c.moveTo(x, -5); c.lineTo(x + r() * 26 - 13, 133); c.stroke(); }
 });
 
-/** Each doodle's face, drawn with a marker. */
-export const face = (who: number) => paint(256, 256, (c, r) => {
+/** Each doodle's face, drawn with a marker. The sore one is shown for a moment after a hit. */
+export const face = (who: number, sore = false) => paint(256, 256, (c, r) => {
   c.fillStyle = '#fffdf7'; c.fillRect(0, 0, 256, 256);
   const tone = ['#7a4a24', '#2f2a35', '#e09a2c', '#b8442f'][who];
   c.strokeStyle = tone; c.lineWidth = 11; c.lineCap = 'round';
@@ -151,7 +151,17 @@ export const face = (who: number) => paint(256, 256, (c, r) => {
   const line = (width: number, ...p: number[]) => { c.lineWidth = width; c.beginPath(); c.moveTo(p[0], p[1]); c.quadraticCurveTo(p[2], p[3], p[4], p[5]); c.stroke(); };
   dot(62, 168, 22, 'rgba(240,120,110,.45)'); dot(194, 168, 22, 'rgba(240,120,110,.45)');
   c.strokeStyle = INK;
-  if (who === 0) {
+  if (sore) {
+    // One eye squeezed shut, one knocked silly, and a wobbly mouth.
+    const [shut, silly] = who % 2 ? [176, 82] : [82, 176];
+    const inward = shut < 128 ? 1 : -1;
+    line(12, shut - 22 * inward, 100, shut, 112, shut + 20 * inward, 122); line(12, shut + 20 * inward, 122, shut, 132, shut - 22 * inward, 144);
+    dot(silly, 122, 31, '#fff'); c.lineWidth = 7; c.beginPath();
+    for (let a = 0; a < 15; a += 0.3) c.lineTo(silly + Math.cos(a) * a * 1.9, 122 + Math.sin(a) * a * 1.9);
+    c.stroke();
+    c.lineWidth = 11; c.beginPath(); for (let i = 0; i <= 40; i++) c.lineTo(80 + i * 2.4, 196 + Math.sin(i * 0.75) * 11); c.stroke();
+    c.fillStyle = '#6cb8e8'; c.beginPath(); c.moveTo(218, 84); c.quadraticCurveTo(238, 122, 218, 126); c.quadraticCurveTo(198, 122, 218, 84); c.fill();
+  } else if (who === 0) {
     dot(88, 120, 13, INK); dot(168, 120, 13, INK); dot(92, 115, 4, '#fff'); dot(172, 115, 4, '#fff');
     c.fillStyle = INK; c.beginPath(); c.arc(128, 172, 36, 0, Math.PI); c.fill(); c.fillStyle = '#fff'; c.fillRect(100, 172, 56, 11);
     for (const [x, y] of [[54, 146], [70, 142], [186, 142], [202, 146]]) dot(x, y, 3.5, '#a9643a');
@@ -166,6 +176,26 @@ export const face = (who: number) => paint(256, 256, (c, r) => {
     line(10, 96, 188, 132, 200, 164, 176); for (let i = 0; i < 12; i++) { c.globalAlpha = 0.25; dot(58 + r() * 30, 178 + r() * 24, 9, INK); } c.globalAlpha = 1;
   }
   c.strokeStyle = INK; c.lineWidth = 7; c.strokeRect(2, 2, 252, 252);
+});
+
+/** A comic-book noise on a spiky paper cut-out. */
+export const noise = (text: string, colour: string) => paint(512, 320, (c) => {
+  const spikes = 13;
+  const star = (grow: number) => {
+    c.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2; const out = (i % 2 ? 0.7 : 0.94 + (i % 3) * 0.03) + grow;
+      c.lineTo(256 + Math.cos(a) * 246 * out, 160 + Math.sin(a) * 152 * out);
+    }
+    c.closePath();
+  };
+  c.lineJoin = 'round';
+  star(0); c.fillStyle = '#fffdf7'; c.fill(); c.lineWidth = 9; c.strokeStyle = INK; c.stroke();
+  star(-0.1); c.fillStyle = colour; c.fill();
+  c.translate(256, 166); c.rotate(-0.09); c.textAlign = 'center'; c.textBaseline = 'middle';
+  let size = 118; c.font = `${size}px ${HAND}`;
+  while (c.measureText(text).width > 330) c.font = `${--size}px ${HAND}`;
+  c.lineWidth = 16; c.strokeStyle = INK; c.strokeText(text, 0, 0); c.fillStyle = '#fff'; c.fillText(text, 0, 0);
 });
 
 export const label = (text: string, colour: string) => paint(256, 64, (c) => {

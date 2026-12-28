@@ -16,6 +16,13 @@ function paperBox(w: number, h: number, d: number, m: THREE.Material | THREE.Mat
   return box;
 }
 
+const FLINCH = 0.55;
+const starShape = (() => {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2; const r = i % 2 ? 0.032 : 0.07; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
+  return new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: false });
+})();
+
 /** A classmate folded out of paper. It faces +z, and everything it does is read from the world. */
 export class Doodle {
   readonly root = new THREE.Group();
@@ -28,6 +35,14 @@ export class Doodle {
   private slot = -1;
   private crumple: THREE.Mesh;
   private tag: THREE.Sprite;
+  /** Tips the whole body away from a hit, whichever way it is facing. */
+  private lean = new THREE.Group();
+  private stars = new THREE.Group();
+  private skin: THREE.MeshLambertMaterial;
+  private faces: { calm: THREE.Texture; sore: THREE.Texture };
+  private flinch = 0;
+  private dizzy = 0;
+  private blow = { axis: new THREE.Vector3(1, 0, 0), strength: 0, squash: 0 };
   private stride = 0;
   private throwing = 0;
   private last = { x: 0, y: 0 };
@@ -37,7 +52,8 @@ export class Doodle {
     const paper = new THREE.MeshLambertMaterial({ map: plainPaper() });
     const trousers = new THREE.MeshLambertMaterial({ map: crayon(['#4b5a8c', '#7d6148', '#56606e', '#3f6f8f'][who], false) });
     const mane = new THREE.MeshLambertMaterial({ map: hair(who) });
-    const skin = new THREE.MeshLambertMaterial({ map: face(who) });
+    this.faces = { calm: face(who), sore: face(who, true) };
+    const skin = (this.skin = new THREE.MeshLambertMaterial({ map: this.faces.calm }));
 
     for (const side of [-1, 1]) {
       const leg = new THREE.Group(); const shape = paperBox(0.15, 0.5, 0.16, trousers); shape.position.y = -0.25;
@@ -63,7 +79,13 @@ export class Doodle {
     this.crumple.add(new THREE.Mesh(crumpled(0.236, 2, who + 9), new THREE.MeshLambertMaterial({ color: COLOURS[who], flatShading: true })));
     this.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: label(NAMES[who], COLOURS[who]), transparent: true }));
     this.tag.scale.set(0.72, 0.18, 1);
-    this.root.add(this.body, this.crumple, this.tag);
+    for (let i = 0; i < 4; i++) {
+      const star = new THREE.Mesh(starShape, flat(i % 2 ? '#ffffff' : '#ffc933', { emissive: '#554400' }));
+      star.position.set(Math.cos((i * Math.PI) / 2) * 0.36, 0, Math.sin((i * Math.PI) / 2) * 0.36);
+      this.stars.add(star);
+    }
+    this.lean.add(this.body);
+    this.root.add(this.lean, this.stars, this.crumple, this.tag);
   }
 
   private addHair(who: number, m: THREE.Material) {
@@ -76,6 +98,14 @@ export class Doodle {
 
   threw() { this.throwing = 0.24; }
 
+  /** Knocked by something travelling along (x, z). `flattened` squashes them like an accordion, for the ruler. */
+  ouch(x: number, z: number, strength: number, flattened: boolean, seesStars: boolean) {
+    const far = Math.hypot(x, z) || 1;
+    this.blow = { axis: new THREE.Vector3(z / far, 0, -x / far), strength, squash: flattened ? 0.55 : 0.16 * strength };
+    this.flinch = FLINCH;
+    if (seesStars) this.dizzy = 1.3;
+  }
+
   show(p: Player, x: number, z: number, yaw: number, pitch: number, seconds: number, hidden: boolean, time: number) {
     this.root.position.set(x, 0, z);
     this.root.visible = !hidden;
@@ -87,6 +117,21 @@ export class Doodle {
     this.body.visible = folding < 1 && (p.shield === 0 || fresh < 1 || Math.floor(p.shield / 7) % 2 === 0);
     const tall = heightOf(p) / RULES.height;
     this.body.scale.set((1 - folding * 0.8) * pop, tall * (1 - folding * 0.75) * pop, (1 - folding * 0.8) * pop);
+    // A hit: thrown back fast, then a springy wobble until they are upright again.
+    if (p.out > 0) this.flinch = this.dizzy = 0;
+    this.flinch = Math.max(0, this.flinch - seconds);
+    this.dizzy = Math.max(0, this.dizzy - seconds);
+    const since = this.flinch > 0 ? 1 - this.flinch / FLINCH : 1;
+    const spring = since < 1 ? Math.min(1, since * 14) * Math.exp(-since * 3) * Math.cos((since - 0.07) * 11) : 0;
+    const sore = this.flinch > 0 || this.dizzy > 0;
+    this.lean.quaternion.setFromAxisAngle(this.blow.axis, spring * 0.5 * this.blow.strength);
+    this.lean.scale.set(1 + spring * this.blow.squash * 0.6, 1 - spring * this.blow.squash, 1 + spring * this.blow.squash * 0.6);
+    const map = sore ? this.faces.sore : this.faces.calm;
+    if (this.skin.map !== map) this.skin.map = map;
+    this.stars.visible = this.dizzy > 0;
+    this.stars.position.y = heightOf(p) / M + 0.1 + Math.sin(time * 9) * 0.02;
+    this.stars.rotation.y = time * 6;
+    this.stars.children.forEach((s) => { s.rotation.y = -time * 2; s.scale.setScalar(Math.min(1, this.dizzy * 4)); });
     this.body.position.y = folding * 0.4;
     this.body.rotation.y = Math.PI / 2 - angle(yaw) + folding * 5;
     this.crumple.visible = gone > 0.14;
@@ -113,7 +158,8 @@ export class Doodle {
     this.stick.visible = p.swing > 0; this.held.visible = !this.stick.visible;
     if (p.swing > 0) { const t = 1 - p.swing / RULES.ruler.active; this.arms[0].rotation.x = -1.5; this.arms[0].rotation.z = -1.3 + t * 2.4; }
     this.head.rotation.x = Math.max(-0.6, Math.min(0.6, lift));
-    this.head.rotation.z = Math.sin(time * 2 + p.x) * 0.04;
+    this.head.rotation.z = Math.sin(time * 2 + p.x) * 0.04 + spring * 0.55 * this.blow.strength + (this.dizzy > 0 ? Math.sin(time * 8) * 0.12 : 0);
+    if (spring !== 0 && p.swing === 0) { const fling = Math.abs(spring) * 1.7 * this.blow.strength; this.arms[1].rotation.x -= fling; this.arms[1].rotation.z = fling * 0.6; if (this.throwing === 0) this.arms[0].rotation.z = -fling * 0.5; } else this.arms[1].rotation.z = 0;
     if (p.slot !== this.slot) { this.slot = p.slot; this.held.clear(); const s = supply(p.slot); s.scale.multiplyScalar(1.9); s.rotation.y = Math.PI; this.held.add(s); }
   }
 }

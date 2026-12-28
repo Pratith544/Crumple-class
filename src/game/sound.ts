@@ -42,7 +42,8 @@ export class Sound {
         case 'hit':
           if (e.how === 4) this.twang(0.3 * v);
           this.tone(e.head ? 760 : 420, e.head ? 300 : 190, 0.1, (e.by === eyes || mine ? 0.2 : 0.09) * v, 'sine');
-          if (e.by === eyes) this.tone(1250, 1250, 0.05, 0.08, 'triangle', 0.02);
+          // A squeaky toy, only for hits you land
+          if (e.by === eyes && e.who !== eyes) { this.tone(620, 1500, 0.07, 0.1, 'triangle', 0.02); this.tone(1500, 560, 0.11, 0.1, 'triangle', 0.09); }
           break;
         case 'out':
           for (let i = 0; i < 7; i++) this.hiss(0.07, 0.2 * v, 2200 + Math.random() * 2500, 1200, i * 0.045);

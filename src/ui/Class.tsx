@@ -49,7 +49,7 @@ export function Friends({ enter, back }: { enter: (code: string | null) => void;
 }
 
 export function Lobby({ room, levels, setUp, start, leave }: {
-  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, total: number) => void; start: () => void; leave: () => void;
+  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number) => void; start: () => void; leave: () => void;
 }) {
   const [copied, setCopied] = useState('');
   const link = `${location.origin}${location.pathname}?class=${room.code}`;
@@ -70,12 +70,12 @@ export function Lobby({ room, levels, setUp, start, leave }: {
   if (room.state === 'joining') return (
     <>
       <h2>{room.hosting ? 'Opening a class…' : `Joining ${room.code}…`}</h2>
-      <p role="status">This can take a few seconds.</p>
+      <p role="status">{room.slow ? 'No answer yet, still trying. Your friend needs to have the game open on their screen.' : 'This can take a few seconds.'}</p>
       <button onClick={leave}>Cancel</button>
     </>
   );
   const people = room.people.length;
-  const bots = Math.max(0, room.total - people);
+  const { bots } = room;
   const map = ROOMS[roomFor(Math.max(people, room.total))];
   const host = room.people.find((p) => p.host)?.name ?? 'the host';
   return (
@@ -93,18 +93,18 @@ export function Lobby({ room, levels, setUp, start, leave }: {
           <div className="bots">
             <span id="bots">Bots</span>
             <div className="stepper" role="group" aria-labelledby="bots">
-              <button aria-label="One bot fewer" disabled={room.total <= Math.max(2, people)} onClick={() => setUp(room.level, room.total - 1)}>−</button>
+              <button aria-label="One bot fewer" disabled={bots === 0} onClick={() => setUp(room.level, bots - 1)}>−</button>
               <output aria-live="polite">{bots}</output>
-              <button aria-label="One bot more" disabled={room.total >= MOST} onClick={() => setUp(room.level, room.total + 1)}>+</button>
+              <button aria-label="One bot more" disabled={room.total >= MOST} onClick={() => setUp(room.level, bots + 1)}>+</button>
             </div>
           </div>
           {bots > 0 && <div className="choice" role="group" aria-label="How good the bots are">
-            {levels.map((l) => <button key={l.id} aria-pressed={room.level === l.id} onClick={() => setUp(l.id, room.total)}>{l.name}</button>)}
+            {levels.map((l) => <button key={l.id} aria-pressed={room.level === l.id} onClick={() => setUp(l.id, bots)}>{l.name}</button>)}
           </div>}
-          <p className="small">{Math.max(people, room.total)} playing in the <b>{map.name.toLowerCase()}</b>, first to {map.win}.{map === ROOMS[0] ? ' With 7 or more, you move to the science lab.' : ''}</p>
-          <button className="main" onClick={start}>Start the paper fight</button>
+          <p className="small">{room.total < 2 ? 'One against one as soon as a friend joins,' : `${room.total} playing`} in the <b>{map.name.toLowerCase()}</b>, first to {map.win}.{map === ROOMS[0] ? ' With 7 or more, you move to the science lab.' : ''}</p>
+          <button className="main" disabled={room.total < 2} onClick={start}>{room.total < 2 ? 'Waiting for a friend to join…' : 'Start the paper fight'}</button>
         </>
-      ) : <p role="status">{room.playing ? 'A match is on. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
+      ) : <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
       <button className="link" onClick={leave}>{room.hosting ? 'Close the class' : 'Leave the class'}</button>
     </>
   );

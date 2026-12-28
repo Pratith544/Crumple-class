@@ -65,6 +65,9 @@ export interface Status {
 
 const STEP = 1 / TICKS;
 
+const GHOST = '’s ghost';
+const ghostOf = (name: string) => name + GHOST;
+
 /** Runs one match or replay: reads input, advances the rules at a fixed pace and draws the result. */
 export class Session {
   readonly sound = new Sound();
@@ -109,6 +112,9 @@ export class Session {
   private sentUpTo = 0;
   private unsent: { from: number; inputs: Input[] } = { from: 0, inputs: [] };
   private quiet = 0;
+  /** Guest: seconds since asking for lost steps, and the first step that was asked for. */
+  private asked = 9;
+  private askedFor = -1e9;
   private watcher: ResizeObserver;
   private ticker: Worker | null = null;
 
@@ -118,6 +124,7 @@ export class Session {
     this.watcher = new ResizeObserver(() => this.view.resize());
     this.watcher.observe(canvas);
     document.addEventListener('visibilitychange', this.hidden);
+    window.addEventListener('pagehide', this.gone);
     this.menu();
     this.frame = requestAnimationFrame(this.loop);
   }
@@ -130,7 +137,10 @@ export class Session {
     this.controls.destroy();
     this.view.destroy();
     document.removeEventListener('visibilitychange', this.hidden);
+    window.removeEventListener('pagehide', this.gone);
   }
+
+  private gone = () => { this.room?.away(); };
 
   /** An online match cannot stop for one person, so it keeps running when you switch to another tab. */
   private hidden = () => {
@@ -170,6 +180,7 @@ export class Session {
     this.redCross = level === 'easy' && this.room === null;
     this.sentUpTo = 0;
     this.unsent = { from: 0, inputs: [] };
+    this.asked = 9; this.askedFor = -1e9;
     this.host = level ? new HostMatch(seed, cast, level) : null;
     this.guest = level ? null : new GuestMatch(seed, cast.length, mine);
     this.begin(seed, cast, 'play', mine, this.host?.world ?? this.guest!.world);
@@ -193,7 +204,8 @@ export class Session {
       presses: (place, from, inputs) => this.host?.take(place, from, inputs),
       need: (place, from) => this.resend(place, from),
       left: (place) => this.takeOver(place),
-      renamed: (place, member) => { if (this.cast[place]) this.view.rename(place, (this.cast[place] = member)); },
+      seat: (person) => this.seat(person),
+      renamed: (place, member) => this.recast(place, member),
     });
   }
 
@@ -203,14 +215,15 @@ export class Session {
     this.menu();
   }
 
-  setUpRoom(level: BotLevel, total: number) { this.room?.setUp(level, total); }
+  setUpRoom(level: BotLevel, bots: number) { this.room?.setUp(level, bots); }
 
   /** Host: starts the match for everyone in the class. */
   startRoom() {
     const room = this.room;
     if (!room?.hosting) return;
+    if (room.total < 2) { this.menu(); return; } // nobody to play against yet
     const seed = freshSeed();
-    const cast = castFor(room.players, Math.max(room.total, 2));
+    const cast = castFor(room.players, room.total);
     room.begin(seed, cast);
     this.play(seed, cast, 0, room.level);
   }
@@ -218,9 +231,31 @@ export class Session {
   private takeOver(place: number) {
     if (!this.host || !this.cast[place]) return;
     this.host.handToBot(place);
-    const member: Member = { ...this.cast[place], name: `${this.cast[place].name}’s ghost`, bot: true };
-    this.view.rename(place, (this.cast[place] = member));
+    const member: Member = { ...this.cast[place], name: ghostOf(this.cast[place].name), bot: true };
+    this.recast(place, member);
     this.room?.rename(place, member);
+  }
+
+  private recast(place: number, member: Member) {
+    if (!this.cast[place]) return;
+    this.cast[place] = member;
+    this.view.rename(place, member);
+  }
+
+  /** Host: someone came into the class during a match. They take over from a bot: their own ghost if they were here before. */
+  private seat(person: Me): number {
+    if (!this.host || this.phase !== 'play' || this.host.world.over) return 0;
+    const free = this.cast.map((c, i) => ({ c, i })).filter(({ c }) => c.bot);
+    const seat = free.find(({ c }) => c.name === ghostOf(person.name)) ?? free.find(({ c }) => c.name.endsWith(GHOST)) ?? free[0];
+    if (!seat) return 0;
+    const others = this.cast.filter((_, i) => i !== seat.i).map((c) => c.name);
+    let name = person.name;
+    for (let n = 2; others.includes(name); n++) name = `${person.name} ${n}`;
+    const member: Member = { name, look: person.look, bot: false };
+    this.host.handToPerson(seat.i);
+    this.recast(seat.i, member);
+    this.room?.rename(seat.i, member);
+    return seat.i;
   }
 
   /** Host: sends everyone the newest steps. */
@@ -313,9 +348,17 @@ export class Session {
   /** Guest: takes in what the host has sent since the last frame. */
   private hearNews(guest: GuestMatch, seconds: number): GameEvent[] {
     this.quiet += seconds;
-    const behind = guest.gap !== null || guest.waiting;
-    if (behind && this.quiet > 0.25) { this.room?.sendNeed(guest.agreed.tick); this.quiet = 0; }
+    this.asked += seconds;
+    const from = guest.agreed.tick;
+    // Ask for steps that are missing even while newer ones keep coming in, and at once if the last answer has been used up.
+    if ((guest.gap !== null && (this.asked > 0.6 || from >= this.askedFor + LONGEST * 5)) || (guest.waiting && this.quiet > 0.25 && this.asked > 0.25)) { this.room?.sendNeed(from); this.asked = 0; this.askedFor = from; }
     const events = guest.catchUp();
+    if (guest.agreed.tick - from > 3 * TICKS) {
+      // Came in during the match, or was away for a while: skip the noise of what was missed, and look the way this player now looks.
+      events.length = 0;
+      this.view.clear();
+      this.controls.face(guest.agreed.players[this.mine].yaw);
+    }
     this.world = guest.world;
     this.before = capture(guest.previous);
     return events;

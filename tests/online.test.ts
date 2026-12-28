@@ -183,6 +183,37 @@ describe('aim help on a phone', () => {
   });
 });
 
+describe('coming into a match that is on', () => {
+  it('takes over from a bot, catches up, and ends with the same match and an exact replay', () => {
+    const cast = castFor([{ name: 'A', look: 0 }], 2);
+    const host = new HostMatch(11, cast, 'normal');
+    const brain = new Bot(5, 0, 'normal');
+    for (let i = 0; i < 2500; i++) host.advance(brain.think(host.world));
+    host.handToPerson(1);
+    expect(host.margin(1)).toBe(127); // nothing to go by yet
+    const guest = new GuestMatch(11, 2, 1);
+    const mine = new Bot(6, 1, 'normal');
+    const post: { at: number; run: () => void }[] = [];
+    const sendSteps = (now: number, from: number, count: number) => { const [steps, margin] = [stepsFrom(host.recorder, from, count), host.margin(1)]; post.push({ at: now + 3, run: () => guest.receive(from, steps, margin) }); };
+    let owed = 0; let asked = -99; let late = 0; let looks = 0;
+    for (let now = 0; now < 12_000 && !guest.agreed.over; now++) {
+      const from = host.world.tick;
+      host.advance(brain.think(host.world));
+      if (host.world.tick > from) sendSteps(now, from, 1);
+      for (let i = post.length - 1; i >= 0; i--) if (post[i].at <= now) post.splice(i, 1)[0].run();
+      if (guest.gap !== null && now - asked > 12) { const at = guest.agreed.tick; asked = now; post.push({ at: now + 3, run: () => sendSteps(now + 3, at, Math.min(1000, host.world.tick - at)) }); }
+      guest.catchUp();
+      for (owed += guest.pace(1 / 60); owed >= 1; owed--) { const t = guest.world.tick; const input = mine.think(guest.world); guest.advance(input); if (guest.world.tick > t) post.push({ at: now + 3, run: () => host.take(1, t, [input]) }); }
+      if (now === 120) expect(host.world.tick - guest.agreed.tick).toBeLessThan(10);
+      if (now > 400 && !host.world.over) { looks++; if (host.margin(1) < 0) late++; }
+    }
+    expect(guest.agreed.over).toBe(true);
+    expect(fingerprint(guest.agreed)).toBe(fingerprint(host.world));
+    expect(verify(guest.recorder.replay)).toEqual({ exact: true });
+    expect(late / Math.max(1, looks)).toBeLessThan(0.05);
+  }, 30_000);
+});
+
 describe('names', () => {
   it('are different for everyone, and short', () => {
     for (let i = 0; i < 200; i++) {
@@ -204,7 +235,7 @@ describe('a class through the relay', () => {
   afterAll(() => { (relay as Server).closeAllConnections(); (relay as Server).close(); });
 
   const until = async (test: () => boolean, what: string) => { for (let i = 0; i < 200; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`Waited too long: ${what}`); };
-  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, renamed() {} };
+  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {} };
 
   it('lets friends in, starts a match, carries it, and notices who leaves', async () => {
     const heard: { place: number; from: number }[] = [];
@@ -254,10 +285,50 @@ describe('a class through the relay', () => {
     await new Promise((r) => setTimeout(r, 6000));
     expect(guest.view().state).toBe('open');
     expect(host.view().people).toHaveLength(2);
-    host.setUp('hard', 6);
+    host.setUp('hard', 4);
     await until(() => guest.view().level === 'hard', 'news after the drop');
     host.leave(); guest.leave();
   }, 30_000);
+
+  it('keeps the number of bots when people come and go', async () => {
+    const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    host.setUp('easy', 0);
+    expect([host.view().total, host.view().bots]).toEqual([1, 0]);
+    const join = () => new Room(false, host.code, { name: 'G', look: 1 }, nothing, 'relay', address);
+    const first = join();
+    await until(() => host.view().people.length === 2 && first.view().state === 'open', 'a friend');
+    expect([host.view().total, host.view().bots, first.view().bots]).toEqual([2, 0, 0]);
+    first.leave();
+    await until(() => host.view().people.length === 1, 'the friend leaving');
+    expect(host.view().bots).toBe(0); // this used to become 1, and the bot then had the friend's place
+    const again = join();
+    await until(() => host.view().people.length === 2, 'the friend coming back');
+    expect([host.view().total, host.view().bots]).toEqual([2, 0]);
+    expect(castFor(host.players, host.total).every((c) => !c.bot)).toBe(true);
+    host.leave(); again.leave();
+  }, 20_000);
+
+  it('gives someone who comes in during a match the place of a bot', async () => {
+    const taken: string[] = [];
+    let free = 1;
+    const cast = castFor([{ name: 'H', look: 0 }], 2);
+    const host: Room = new Room(true, '', { name: 'H', look: 0 }, { ...nothing, seat: (p) => { taken.push(p.name); const place = free; free = 0; if (place) host.rename(place, { ...p, bot: false }); return place; }, left: () => { free = 1; } }, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    host.begin(7, cast);
+    const starts: { who: string; cast: Member[]; me: number }[] = [];
+    const join = (name: string) => new Room(false, host.code, { name, look: 4 }, { ...nothing, start: (_m, _s, c, me) => starts.push({ who: name, cast: c, me }) }, 'relay', address);
+    const ana = join('Ana');
+    await until(() => starts.length === 1, 'Ana getting a place');
+    expect(starts[0]).toMatchObject({ who: 'Ana', me: 1, cast: [{ name: 'H' }, { name: 'Ana', bot: false, look: 4 }] });
+    const bo = join('Bo'); // no place left, so Bo waits
+    await until(() => bo.view().state === 'open', 'Bo');
+    expect(starts).toHaveLength(1);
+    ana.leave(); // now there is one
+    await until(() => starts.length === 2, 'Bo getting a place');
+    expect(starts[1]).toMatchObject({ who: 'Bo', me: 1 });
+    host.leave(); bo.leave();
+  }, 20_000);
 
   it('turns away strangers', async () => {
     const codes = await Promise.all(['role=guest&class=ZZZZZ&id=abcdefgh', 'role=host&class=bad&id=abcdefgh', 'role=host&class=ABCDE&id=x'].map((q) =>

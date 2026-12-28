@@ -104,7 +104,7 @@ export function App() {
 
       {phase === 'menu' && status && (
         <Page>
-          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, total) => session.current?.setUpRoom(l, total)} start={startRoom} leave={leaveRoom} />
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} />
             : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>

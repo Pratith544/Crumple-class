@@ -11,10 +11,11 @@ const CLASS = /^[A-Z]{5}$/;
 const ID = /^[a-z0-9]{8}$/;
 const MOST_GUESTS = 9;
 const MOST_CLASSES = 500;
+const HOST_MAY_BE_AWAY = 20_000; // a host that comes back in time finds everyone still here
 const MESSAGES_A_SECOND = 200; // from one guest
 const FROM_A_HOST = 1500; // a host writes to every guest
 
-/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, guests: Map<string, import('ws').WebSocket> }>} */
+/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, guests: Map<string, import('ws').WebSocket>, away?: NodeJS.Timeout }>} */
 const classes = new Map();
 
 const server = http.createServer((_, answer) => { answer.writeHead(426, { 'content-type': 'text/plain' }); answer.end('This address is only for the game.'); });
@@ -43,23 +44,27 @@ sockets.on('connection', (socket, request) => {
 
   if (asked.get('role') === 'host') {
     let room = classes.get(code);
-    if (room && open(room.host) && room.hostId !== id) { socket.close(4009, 'taken'); return; }
+    if (room && room.hostId !== id) { socket.close(4009, 'taken'); return; }
     if (!room) {
       if (classes.size >= MOST_CLASSES) { socket.close(4013, 'full'); return; }
       room = { host: socket, hostId: id, guests: new Map() };
       classes.set(code, room);
     } else { const old = room.host; room.host = socket; room.hostId = id; if (old !== socket) old.close(4010, 'replaced'); }
-    socket.on('message', (data) => { if (!tooMany() && data.length > 8) { const guest = room.guests.get(data.toString('latin1', 0, 8)); if (open(guest)) guest.send(data.subarray(8)); } });
+    clearTimeout(room.away);
+    socket.on('message', (data) => { if (tooMany()) return; if (data.length === 1) socket.send(data); else if (data.length > 8) { const guest = room.guests.get(data.toString('latin1', 0, 8)); if (open(guest)) guest.send(data.subarray(8)); } });
     socket.on('close', () => {
       if (room.host !== socket) return;
-      classes.delete(code);
-      for (const guest of room.guests.values()) guest.close(4001, 'host left');
+      room.away = setTimeout(() => {
+        if (open(room.host)) return;
+        classes.delete(code);
+        for (const guest of room.guests.values()) guest.close(4001, 'host left');
+      }, HOST_MAY_BE_AWAY);
     });
     return;
   }
 
   const room = classes.get(code);
-  if (!room || !open(room.host)) { socket.close(4004, 'no such class'); return; }
+  if (!room) { socket.close(4004, 'no such class'); return; }
   if (!room.guests.has(id) && room.guests.size >= MOST_GUESTS) { socket.close(4013, 'full'); return; }
   room.guests.get(id)?.close(4010, 'replaced');
   room.guests.set(id, socket);

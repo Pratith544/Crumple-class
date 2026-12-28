@@ -99,10 +99,24 @@ export class View {
   setCast(cast: Member[]) {
     this.doodles.forEach((d) => { this.scene.remove(d.root); d.dispose(); });
     this.cast = cast;
+    this.look = cast.map((c) => c.look);
     this.doodles = cast.map((c) => new Doodle(c, cast.length > 6));
     this.doodles.forEach((d) => this.scene.add(d.root));
   }
-  rename(who: number, member: Member) { this.cast[who] = member; this.doodles[who]?.call(member); }
+  /** The same place in the match, but now it is someone else. */
+  rename(who: number, member: Member) {
+    const was = this.doodles[who];
+    if (!was) return;
+    const same = this.look[who] === member.look;
+    this.cast[who] = member;
+    this.look[who] = member.look;
+    if (same) { was.call(member); return; }
+    this.scene.remove(was.root); was.dispose();
+    this.doodles[who] = new Doodle(member, this.cast.length > 6);
+    this.scene.add(this.doodles[who].root);
+  }
+  /** The face each doodle was made with. */
+  private look: number[] = [];
   private shirt(who: number) { return SHIRTS[this.cast[who]?.look ?? 0]; }
 
   destroy() { this.renderer.dispose(); this.renderer.forceContextLoss(); }

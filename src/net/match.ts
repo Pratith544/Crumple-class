@@ -20,7 +20,11 @@ export function cloneWorld(w: World): World {
   return { ...w, players: w.players.map((p) => ({ ...p, ammo: [...p.ammo], reload: [...p.reload] })), flying: w.flying.map((f) => ({ ...f })), clouds: w.clouds.map((c) => ({ ...c })) };
 }
 
-interface Remote { waiting: Map<number, Input>; held: Input; newest: number; heard: number }
+/** `early` is false for someone who came in during the match, until their first presses arrive. */
+interface Remote { waiting: Map<number, Input>; held: Input; newest: number; heard: number; early: boolean }
+
+/** Sent in place of how early a guest's presses are while there is nothing to go by yet. */
+export const UNKNOWN = 127;
 
 /** Runs the real match: for playing alone, and for the host of an online one. */
 export class HostMatch {
@@ -33,7 +37,7 @@ export class HostMatch {
     this.world = createWorld(seed, cast.length);
     this.recorder = new Recorder(seed, cast.length);
     this.bots = cast.map((c, i) => (c.bot ? new Bot(seed + i, i, level) : null));
-    cast.forEach((c, i) => { if (i > 0 && !c.bot) this.remotes.set(i, { waiting: new Map(), held: { ...IDLE, yaw: this.world.players[i].yaw }, newest: -1, heard: 0 }); });
+    cast.forEach((c, i) => { if (i > 0 && !c.bot) this.remotes.set(i, { waiting: new Map(), held: { ...IDLE, yaw: this.world.players[i].yaw }, newest: -1, heard: 0, early: true }); });
   }
 
   /** Presses from a guest. Ones that come too late are ignored, because that step has already been agreed. */
@@ -41,6 +45,7 @@ export class HostMatch {
     const r = this.remotes.get(slot);
     if (!r) return;
     r.heard = this.world.tick;
+    r.early = true;
     inputs.forEach((input, i) => {
       const tick = from + i;
       if (tick >= this.world.tick && tick < this.world.tick + 240) r.waiting.set(tick, input);
@@ -49,12 +54,19 @@ export class HostMatch {
   }
 
   /** How many steps early the guest's latest presses are. Below zero, they arrive too late. */
-  margin(slot: number) { return (this.remotes.get(slot)?.newest ?? 0) - this.world.tick; }
+  margin(slot: number) { const r = this.remotes.get(slot); return r && !r.early ? UNKNOWN : Math.min(UNKNOWN - 1, (r?.newest ?? 0) - this.world.tick); }
 
   /** Someone has gone. A bot takes over their place, so the match can carry on. */
   handToBot(slot: number) {
     if (!this.remotes.delete(slot)) return;
     this.bots[slot] = new Bot(this.seed + slot, slot, this.level);
+  }
+
+  /** Someone has come in, or come back. They take over a bot's place where it stands. */
+  handToPerson(slot: number) {
+    this.bots[slot] = null;
+    const { yaw, pitch, slot: item } = this.world.players[slot];
+    this.remotes.set(slot, { waiting: new Map(), held: { ...IDLE, yaw, pitch, slot: item }, newest: this.world.tick, heard: this.world.tick, early: false });
   }
 
   advance(mine: Input): GameEvent[] {
@@ -143,7 +155,7 @@ export class GuestMatch {
 
   receive(from: number, steps: Input[][], margin: number) {
     steps.forEach((inputs, i) => { if (from + i >= this.agreed.tick) this.news.set(from + i, inputs); });
-    if (this.settle > 0) return;
+    if (margin === UNKNOWN || this.settle > 0) return;
     this.margins.push(margin);
     // Judge by the worst of the recent arrivals, so an uneven connection gets a little more room.
     if (this.margins.length < (this.agreed.tick < 90 ? 4 : 30)) return;

@@ -37,7 +37,7 @@ export interface Status {
   taken: number;
   /** Where the last hit came from, in degrees: 0 is ahead, 90 is to your right. */
   hurtFrom: number;
-  /** The cross is on someone. */
+  /** The cross is on someone. Only told when playing alone on Easy. */
   onTarget: boolean;
   /** Someone is close by, but outside your view on that side. */
   near: { left: boolean; right: boolean };
@@ -86,6 +86,7 @@ export class Session {
   private noteId = 0;
   private taken = 0;
   private hurtFrom = 0;
+  private redCross = false;
   private earned = 0;
   private lastOut: Status['lastOut'] = null;
   private finished = 0;
@@ -152,6 +153,7 @@ export class Session {
   private play(seed: number, cast: Member[], mine: number, level: BotLevel | null) {
     this.replay = this.verdict = null;
     this.mine = mine;
+    this.redCross = level === 'easy' && this.room === null;
     this.sentUpTo = 0;
     this.unsent = { from: 0, inputs: [] };
     this.host = level ? new HostMatch(seed, cast, level) : null;
@@ -416,7 +418,7 @@ export class Session {
         hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak,
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / Math.max(1, SUPPLIES[i].reload)) * 24) / 24 : 0)),
       } : null,
-      reward: kindOf(w, REWARD), earned: this.earned, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
+      reward: kindOf(w, REWARD), earned: this.earned, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, lastOut: this.lastOut,
       winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
       waiting: guest?.waiting ?? false,

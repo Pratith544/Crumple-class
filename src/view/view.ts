@@ -106,6 +106,12 @@ export class View {
 
   /** Puts these classmates in the room. */
   setCast(cast: Member[]) {
+    if (cast.length === this.doodles.length && cast.every((c, i) => c.look === this.look[i])) {
+      // The same faces, as when you try a moment again: only the name tags can differ
+      this.cast = cast;
+      this.doodles.forEach((d, i) => d.call(cast[i]));
+      return;
+    }
     this.doodles.forEach((d) => { this.scene.remove(d.root); d.dispose(); });
     this.cast = cast;
     this.look = cast.map((c) => c.look);
@@ -182,6 +188,7 @@ export class View {
     this.noises.clear();
     this.air.forEach((a) => this.scene.remove(a.mesh));
     this.air.clear();
+    this.doodles.forEach((d) => d.recover());
     this.shake = 0;
   }
 

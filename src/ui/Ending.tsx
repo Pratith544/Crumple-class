@@ -11,7 +11,7 @@ export function Ending({ scene, scores, cast, mine, skip }: { scene: number; sco
   const me = who.includes(mine);
   const others = who.filter((i) => i !== mine).map((i) => cast[i]?.name ?? '');
   const named = [...(me ? ['You'] : []), ...others];
-  const names = named.length <= 3 ? named.join(' and ').replace(' and ', named.length === 3 ? ', ' : ' and ') : `${named.slice(0, 2).join(', ')} and ${named.length - 2} more`;
+  const names = named.length < 3 ? named.join(' and ') : named.length === 3 ? `${named[0]}, ${named[1]} and ${named[2]}` : `${named.slice(0, 2).join(', ')} and ${named.length - 2} more`;
   const many = me || named.length > 1;
   const says = {
     angry: ['WHO did this to my classroom?!', 'The teacher is back.'],

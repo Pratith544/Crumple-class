@@ -113,7 +113,7 @@ export function App() {
       <canvas ref={canvas} role="img" aria-label="A classroom seen in 3D" />
 
       {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.choose(i); } : undefined} />}
-      {phase === 'play' && !paused && !status?.ended && touch && <Touch choking={(status?.me?.cough ?? 0) > 0} controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
+      {phase === 'play' && !paused && !status?.ended && touch && <Touch key={status?.trial ? 'try' : 'match'} choking={(status?.me?.cough ?? 0) > 0} controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
       {phase === 'menu' && status && (
         <Page>

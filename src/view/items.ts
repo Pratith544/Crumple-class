@@ -112,19 +112,28 @@ export function ruler() {
 
 export const ball = () => mesh(ballShape, materials.paper);
 
-export function supply(kind: number): THREE.Object3D {
+/**
+ * Thousands of things are thrown in a match. Each kind is made once, and after that everyone gets a copy that shares its shapes.
+ * New shapes every time would fill up the memory of the graphics card.
+ */
+function copies(make: (kind: number) => THREE.Object3D) {
+  const made = new Map<number, THREE.Object3D>();
+  return (kind: number) => { if (!made.has(kind)) made.set(kind, make(kind)); return made.get(kind)!.clone(); };
+}
+
+export const supply = copies((kind) => {
   if (kind === PENCIL) return pencil();
   if (kind === PAPER) { const b = ball(); b.scale.setScalar(0.72); return b; }
   return kind === ERASER ? eraser() : kind === DUSTER ? duster() : kind === FLASK ? flask() : fountainPen();
-}
+});
 
 /** Things in the air. A pencil sends only its lead. */
-export function flying(kind: number): THREE.Object3D {
+export const flying = copies((kind) => {
   if (kind === PENCIL) { const s = mesh(new THREE.ConeGeometry(0.013, 0.13, 6), materials.lead); s.rotation.x = -Math.PI / 2; const g = new THREE.Group(); g.add(s); return g; }
   const o = kind === PAPER ? ball() : supply(kind);
   if (kind !== PAPER) o.scale.setScalar(1.7);
   return o;
-}
+});
 
 export function lunchbox() {
   const g = new THREE.Group();

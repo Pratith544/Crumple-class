@@ -144,7 +144,11 @@ export class Controls {
 
   private release = () => { this.held.clear(); this.mouse = 0; this.letGo(); };
   private menu = (e: Event) => e.preventDefault();
-  private lockChange = () => { if (this.live && document.pointerLockElement !== this.canvas) this.onUnlock(); };
+  private lockChange = () => {
+    if (this.live && !this.locked) this.onUnlock();
+    // The browser needs a moment to catch the mouse. If the game was paused in that moment, let it go again.
+    if (!this.live && this.locked) document.exitPointerLock();
+  };
   private up = (e: KeyboardEvent) => this.held.delete(e.code);
   private down = (e: KeyboardEvent) => {
     if (!this.live || e.ctrlKey || e.metaKey || e.altKey) return;

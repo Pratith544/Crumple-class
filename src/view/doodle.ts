@@ -177,6 +177,8 @@ export class Doodle {
   }
   private haunting = false;
 
+  /** The match has jumped to another moment, so nothing hurts any more. */
+  recover() { this.flinch = this.dizzy = this.wet = this.cough = this.throwing = 0; }
   threw() { this.throwing = 0.24; }
   inked() { this.wet = 5; }
   coughed() { this.cough = 0.7; }
@@ -333,6 +335,7 @@ export class Doodle {
     this.stick.visible = p.swing > 0; this.held.visible = !this.stick.visible;
     if (p.swing > 0) { const t = 1 - p.swing / RULES.ruler.active; this.arms[0].rotation.x = -1.5; this.arms[0].rotation.z = -1.3 + t * 2.4; }
     this.head.rotation.x = Math.max(-0.6, Math.min(0.6, lift));
+    this.head.rotation.y = 0;
     this.head.rotation.z = Math.sin(time * 2 + p.x) * 0.04 + spring * 0.55 * this.blow.strength + (this.dizzy > 0 ? Math.sin(time * 8) * 0.12 : 0);
     if (spring !== 0 && p.swing === 0) { const fling = Math.abs(spring) * 1.7 * this.blow.strength; this.arms[1].rotation.x -= fling; this.arms[1].rotation.z = fling * 0.6; if (this.throwing === 0) this.arms[0].rotation.z = -fling * 0.5; } else this.arms[1].rotation.z = 0;
     if (p.cough > 0) {

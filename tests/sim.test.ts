@@ -347,10 +347,14 @@ describe('what if', () => {
         expect(list.length).toBeLessThanOrEqual(3);
         for (const { tick, who, ask, why } of list) {
           expect(ask + why).not.toMatch(/undefined|NaN/);
+          if (why.startsWith('Last with')) expect(w.players[who].score).toBe(Math.min(...w.players.map((p) => p.score)));
           const from = startFrom(line, tick, who);
           expect(line.length - from).toBeGreaterThanOrEqual(TICKS);
           expect(line.at(from).players[who].out).toBe(0);
         }
+        expect(new Set(list.map((l) => l.ask)).size).toBe(list.length);
+        // Someone who came in late is not asked about what a bot did in their place
+        for (const l of whatIfs(line, cast, me, 4000)) if (l.who === me) expect(l.tick).toBeGreaterThanOrEqual(4000);
         // The first is about you, not about someone else, whenever you were crumpled at all
         if (line.marks.some((m) => m.type === 'out' && m.who === me && m.tick > 300 && m.tick < line.length - 600)) expect(list[0].who).toBe(me);
       }

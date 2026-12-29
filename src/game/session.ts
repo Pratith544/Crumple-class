@@ -21,6 +21,8 @@ import { whatIfs, type WhatIf } from './whatif';
 /** A finished match, ready to be watched. */
 export interface Match {
   timeline: Timeline; cast: Member[]; mine: number; verdict: Verdict; level: BotLevel;
+  /** The step you came in at. Before it, a bot had your place. */
+  since: number;
   /** Set if this is a second try: the match it began in, and from when. */
   began: { match: Match; from: number } | null;
 }
@@ -134,6 +136,7 @@ export class Session {
   private asked = 9;
   private askedFor = -1e9;
   private stranded = 0;
+  private since = 0;
   private watcher: ResizeObserver;
   private ticker: Worker | null = null;
 
@@ -208,6 +211,7 @@ export class Session {
     this.sentUpTo = 0;
     this.unsent = { from: 0, inputs: [] };
     this.asked = 9; this.askedFor = -1e9;
+    this.since = 0;
     this.host = level ? new HostMatch(seed, cast, level) : null;
     this.guest = level ? null : new GuestMatch(seed, cast.length, mine);
     this.begin(seed, cast, 'play', mine, this.host?.world ?? this.guest!.world);
@@ -341,7 +345,7 @@ export class Session {
   playFromHere() { if (this.phase === 'replay' && this.match) this.tryFrom(this.match, this.world.tick, this.eyes < 0 ? this.match.mine : this.eyes); }
 
   /** Moments of the finished match that are worth another try. */
-  whatIfs(): WhatIf[] { return this.match ? whatIfs(this.match.timeline, this.match.cast, this.match.mine) : []; }
+  whatIfs(): WhatIf[] { return this.match ? whatIfs(this.match.timeline, this.match.cast, this.match.mine, this.match.since) : []; }
   tryWhatIf({ tick, who }: WhatIf) { if (this.match) this.tryFrom(this.match, tick, who); }
 
   /** The same moment once more. */
@@ -461,6 +465,8 @@ export class Session {
     if (guest.agreed.tick - from > 3 * TICKS) {
       // Came in during the match, or was away for a while: skip the noise of what was missed, and look the way this player now looks.
       events.length = 0;
+      // What was missed comes in several pieces, one right after the other
+      if (from === this.since) this.since = guest.agreed.tick;
       this.view.clear();
       this.controls.face(guest.agreed.players[this.mine].yaw);
     }
@@ -597,7 +603,7 @@ export class Session {
     const recorder: Recorder = (this.trial ?? this.host ?? this.guest)!.recorder;
     const timeline = new Timeline(recorder.replay);
     const verdict: Verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : timeline.verdict;
-    this.match = { timeline, cast: this.cast, mine: this.mine, verdict, level: this.level, began: this.trial ? this.trialBegan : null };
+    this.match = { timeline, cast: this.cast, mine: this.mine, verdict, level: this.level, since: this.trial ? 0 : this.since, began: this.trial ? this.trialBegan : null };
     if (!this.trial) this.original = this.match;
     if (this.guest) { this.world = this.guest.agreed; this.before = capture(this.world); }
     this.phase = 'over';

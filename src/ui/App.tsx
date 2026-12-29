@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AimHelp } from '../game/aim';
 import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
 import { fatesOf, ranked } from '../game/fates';
@@ -16,18 +17,20 @@ import { Touch } from './Touch';
 import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
+const AIMS: { id: AimHelp; name: string }[] = [{ id: 'off', name: 'Off' }, { id: 'normal', name: 'Normal' }, { id: 'strong', name: 'Strong' }];
 const SPEEDS = [0.5, 1, 2];
 const WITH = ['a pencil', 'a paper ball', 'an eraser', 'an ink pen', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
-function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean; sound: boolean } {
-  const usual = { sensitivity: 1, level: 'easy' as BotLevel, autoReload: true, sound: true };
+function saved(): { sensitivity: number; level: BotLevel; aim: AimHelp; autoReload: boolean; sound: boolean } {
+  const usual = { sensitivity: 1, level: 'easy' as BotLevel, aim: 'normal' as AimHelp, autoReload: true, sound: true };
   try {
     // What was saved can be old or damaged, so take over only what makes sense.
     const old = JSON.parse(localStorage.getItem(SAVED) ?? '{}') as Record<string, unknown>;
     return {
       sensitivity: typeof old.sensitivity === 'number' && old.sensitivity >= 0.3 && old.sensitivity <= 2.5 ? old.sensitivity : usual.sensitivity,
       level: LEVELS.find((l) => l.id === old.level)?.id ?? usual.level,
+      aim: AIMS.find((a) => a.id === old.aim)?.id ?? usual.aim,
       autoReload: old.autoReload !== false,
       sound: old.sound !== false,
     };
@@ -40,6 +43,7 @@ export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [level, setLevel] = useState<BotLevel>(() => saved().level);
   const [sensitivity, setSensitivity] = useState(() => saved().sensitivity);
+  const [aim, setAim] = useState(() => saved().aim);
   const [autoReload, setAutoReload] = useState(() => saved().autoReload);
   const [sound, setSound] = useState(() => saved().sound);
   const [speed, setSpeed] = useState(1);
@@ -57,9 +61,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.autoReload = autoReload; session.current.sound.on = sound; }
-    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, autoReload, sound })); } catch { /* private window */ }
-  }, [sensitivity, level, autoReload, sound]);
+    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.aim.level = aim; session.current.autoReload = autoReload; session.current.sound.on = sound; }
+    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, aim, autoReload, sound })); } catch { /* private window */ }
+  }, [sensitivity, level, aim, autoReload, sound]);
 
   useEffect(() => saveProfile(profile), [profile]);
 
@@ -104,7 +108,7 @@ export function App() {
   const watch = (from = 0) => { changeSpeed(1); session.current?.watch(from); };
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
   const fates = fatesOf(status?.scores ?? []);
-  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} autoReload={autoReload} setAutoReload={setAutoReload} />;
+  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} aim={aim} setAim={setAim} autoReload={autoReload} setAutoReload={setAutoReload} />;
 
   if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.</p></main>;
 
@@ -197,11 +201,12 @@ function Page({ children }: { children: React.ReactNode }) {
   return <div className="page">{children}</div>;
 }
 
-function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, autoReload, setAutoReload }: { touch: boolean; autoReload: boolean; setAutoReload: (on: boolean) => void; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
+function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, aim, setAim, autoReload, setAutoReload }: { touch: boolean; aim: AimHelp; setAim: (a: AimHelp) => void; autoReload: boolean; setAutoReload: (on: boolean) => void; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
   return (
     <div className="settings">
       <label htmlFor="speed">{touch ? 'Turning speed' : 'Mouse speed'}</label>
       <input id="speed" type="range" min={0.3} max={2.5} step={0.1} value={sensitivity} onChange={(e) => setSensitivity(Number(e.target.value))} />
+      {touch && <><span id="aim">Aim help</span><div className="choice" role="group" aria-labelledby="aim">{AIMS.map((a) => <button key={a.id} aria-pressed={aim === a.id} onClick={() => setAim(a.id)}>{a.name}</button>)}</div></>}
       <div className="toggles">
         <button onClick={() => setAutoReload(!autoReload)}>{autoReload ? 'Auto reload on' : 'Auto reload off'}</button>
         <button onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button>

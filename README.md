@@ -44,7 +44,7 @@ After each match the game replays it in the background and compares the two once
 - Smoke from the duster and the flask: how long it lasts and how long you cough are `smoke` in `src/sim/world.ts`, and how far it reaches is `smoke` for each map in `src/sim/room.ts`
 - The ink pen: its damage and pumping are in `SUPPLIES`, and how the ink spreads is `blast`, both in `src/sim/world.ts`
 - What the teacher does to whom after a match: `src/game/fates.ts`. What the teacher says: `src/ui/Ending.tsx`
-- Aim help on phones: `src/game/aim.ts`. It only works while Throw is held
+- Aim help on phones: `HELP` in `src/game/aim.ts` has the numbers for Normal and Strong
 - How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`
 - Damage, reloads, match length: `SUPPLIES` and `RULES` in `src/sim/world.ts`

@@ -1,3 +1,4 @@
+import { TURN } from '../sim/maths';
 import { inputsAt, lengthOf, verify, type Replay, type Verdict } from '../sim/replay';
 import { step } from '../sim/step';
 import { cloneWorld, createWorld, type Cause, type World } from '../sim/world';
@@ -42,4 +43,18 @@ export class Timeline {
     while (w.tick < to && !w.over) step(w, inputsAt(this.replay, w.tick));
     return w;
   }
+}
+
+/**
+ * Which way someone looks in a replay, `part` of the way from the step before to this one. Aim help on a phone can turn
+ * a player for one single step, as something leaves their hand. The middle one of three steps leaves such a jerk out.
+ */
+export function facing(replay: Replay, tick: number, who: number, part: number): { yaw: number; pitch: number } {
+  const last = replay.inputs.length / replay.players / 5 - 1;
+  const at = (t: number, what: number) => replay.inputs[(Math.max(0, Math.min(last, t)) * replay.players + who) * 5 + what];
+  const round = (a: number) => ((((a + TURN / 2) % TURN) + TURN) % TURN) - TURN / 2;
+  const base = at(tick - 1, 1);
+  const middle = (t: number, what: number) => [t - 1, t, t + 1].map((n) => (what === 1 ? round(at(n, 1) - base) : at(n, 2))).sort((a, b) => a - b)[1];
+  const mixed = (what: number) => { const from = middle(tick - 2, what); return from + (middle(tick - 1, what) - from) * part; };
+  return { yaw: base + mixed(1), pitch: mixed(2) };
 }

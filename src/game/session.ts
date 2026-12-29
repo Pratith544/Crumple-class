@@ -7,14 +7,14 @@ import { inputsAt, type Recorder, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
 import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
-import { pointing, towards } from './aim';
+import { Aim, pointing } from './aim';
 import { Bot, type BotLevel } from './bot';
 import { castFor, type Member } from './cast';
 import { scenesOf } from './fates';
 import { Controls } from './input';
 import { Sound } from './sound';
 import { SecondTry, startFrom } from './secondtry';
-import { Timeline, type Mark } from './timeline';
+import { facing, Timeline, type Mark } from './timeline';
 import { shouldTopUp } from './topup';
 import { whatIfs, type WhatIf } from './whatif';
 
@@ -86,6 +86,7 @@ const ghostOf = (name: string) => name + GHOST;
 export class Session {
   readonly sound = new Sound();
   readonly controls: Controls;
+  readonly aim = new Aim();
   autoReload = true;
   private sinceThrow = 0;
   private view: View;
@@ -422,7 +423,11 @@ export class Session {
     if (guest && this.phase === 'play') {
       guest.smooth(seconds);
       this.view.draw(guest.shown(), this.before, guest.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, guest.slide, seconds);
-    } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, undefined, seconds);
+    } else {
+      const part = this.world.over ? 1 : this.owed / STEP;
+      const replayed = this.phase === 'replay' && this.eyes >= 0 && this.match ? facing(this.match.timeline.replay, this.world.tick, this.eyes, part) : null;
+      this.view.draw(this.world, this.before, part, this.eyes, live ? this.controls : replayed, moving, undefined, seconds);
+    }
     this.report();
   }
 
@@ -493,11 +498,13 @@ export class Session {
 
   private advancePlay() {
     const w = this.world;
-    if (this.controls.touch && !this.paused) this.helpAim();
+    if (!this.paused) this.aim.help(w, this.mine, this.controls);
     this.controls.setRewarded(w.players[this.mine].ammo[REWARD] > 0);
-    const presses = this.paused ? { ...IDLE, yaw: Math.round(this.controls.yaw) & 65535, slot: this.controls.slot } : this.controls.read();
+    let presses = this.paused ? { ...IDLE, yaw: Math.round(this.controls.yaw) & 65535, slot: this.controls.slot } : this.controls.read();
     this.sinceThrow = presses.buttons & (Button.throw | Button.ruler) ? 0 : this.sinceThrow + 1;
     if (this.autoReload && presses.slot === w.players[this.mine].slot && shouldTopUp(w, this.mine, this.sinceThrow)) presses.buttons |= Button.reload;
+    // The view stays where your thumb left it. Only the throw is bent.
+    if (this.controls.touch) presses = this.aim.bend(w, this.mine, presses);
     if (this.trial) {
       this.before = capture(w);
       const { real, who } = this.trial;
@@ -543,18 +550,6 @@ export class Session {
     this.sound.play(events, this.eyes, w.players);
     this.notice(events, w);
     if (this.phase === 'play' && events.some((e) => e.type === 'back' && e.who === this.mine)) this.controls.face(w.players[this.mine].yaw);
-  }
-
-  /**
-   * Thumbs are less exact than a mouse. While you are throwing on a touch screen, the aim leans towards someone you
-   * nearly have. It does nothing while you only look around, and it never works against the way you are turning.
-   */
-  private helpAim() {
-    const c = this.controls;
-    if (!c.throwing || this.world.players[this.mine].out > 0) return;
-    const off = towards(this.world, this.mine, c.yaw, c.pitch, c.slot);
-    const against = off !== null && off.yaw * c.turnRate < 0 && Math.abs(c.turnRate) > 150;
-    if (off) c.nudge(against ? 0 : off.yaw * off.pull, off.pitch * off.pull);
   }
 
   private notice(events: GameEvent[], w: World) {

@@ -9,8 +9,8 @@ const KEYS: Record<string, number> = {
 const LOOK = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const PER_PIXEL = 0.0022 * (TURN / (2 * Math.PI));
 /** How far a finger turns you, for each point it moves. A slow finger aims finely, and a quick swipe spins you round. */
-const FINE = 0.0056 * (TURN / (2 * Math.PI));
-const QUICK = 0.0185 * (TURN / (2 * Math.PI));
+const FINE = 0.0052 * (TURN / (2 * Math.PI));
+const QUICK = 0.0165 * (TURN / (2 * Math.PI));
 const PER_SECOND = 2.3 * (TURN / (2 * Math.PI));
 
 /** Mouse and keyboard. Arrow keys also look around, for people without a mouse. */
@@ -32,6 +32,12 @@ export class Controls {
   private swipe = 0;
   /** Which way, and how fast, a finger is turning you. */
   turnRate = 0;
+  /** Aim help makes this less than 1 when the cross is on someone, and then a finger turns you more slowly. */
+  slow = 1;
+  /** Seconds left in which a finger still counts as looking around. */
+  private moved = 0;
+  /** A finger is walking, or was turning you just now. */
+  get touching() { return this.stick !== 0 || this.moved > 0; }
   private held = new Set<string>();
   private mouse = 0;
   private live = false;
@@ -88,6 +94,7 @@ export class Controls {
   turn(seconds: number) {
     const on = (k: string) => (this.held.has(k) ? 1 : 0);
     this.aim((on('ArrowRight') - on('ArrowLeft')) * PER_SECOND * seconds, (on('ArrowDown') - on('ArrowUp')) * PER_SECOND * 0.6 * seconds);
+    this.moved = Math.max(0, this.moved - seconds);
     const part = 1 - Math.exp(-seconds * 60);
     this.turnRate = this.turning.x;
     this.aim(this.turning.x * part, this.turning.y * part);
@@ -126,16 +133,17 @@ export class Controls {
   drag(right: number, down: number, seconds: number) {
     const speed = Math.hypot(right, down) / Math.max(0.004, Math.min(0.1, seconds)); // points a second
     this.swipe += (speed - this.swipe) * 0.6;
-    const quick = Math.min(1, Math.max(0, (this.swipe - 160) / 900));
-    const per = (FINE + (QUICK - FINE) * quick * quick * (3 - 2 * quick)) * this.sensitivity;
+    const quick = Math.min(1, Math.max(0, (this.swipe - 420) / 1100));
+    const per = (FINE + (QUICK - FINE) * quick * quick * (3 - 2 * quick)) * this.sensitivity * (1 - (1 - this.slow) * (1 - quick));
     this.turning.x += right * per;
     this.turning.y += down * Math.min(per, FINE * 1.6 * this.sensitivity);
+    this.moved = 0.25;
   }
 
   /** Moves the aim a little towards a target. */
   nudge(yaw: number, pitch: number) { this.aim(yaw, -pitch); }
   get throwing() { return (this.pressed & Button.throw) !== 0; }
-  letGo() { this.pressed = this.stick = 0; this.turning = { x: 0, y: 0 }; this.swipe = this.turnRate = 0; }
+  letGo() { this.pressed = this.stick = 0; this.turning = { x: 0, y: 0 }; this.swipe = this.turnRate = this.moved = 0; this.slow = 1; }
 
   private aim(right: number, down: number) {
     this.yaw = (((this.yaw + right) % TURN) + TURN) % TURN;

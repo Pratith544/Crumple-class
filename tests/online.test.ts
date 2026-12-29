@@ -2,7 +2,7 @@ import { connect, type AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { WebSocket as Socket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pointing, towards } from '../src/game/aim';
+import { Aim, nearest, pointing } from '../src/game/aim';
 import { Bot } from '../src/game/bot';
 import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
 import { GuestMatch, HostMatch, stepsFrom } from '../src/net/match';
@@ -11,7 +11,9 @@ import { packPresses, packSteps, readPresses, readSteps, WIRE } from '../src/net
 import { shouldTopUp } from '../src/game/topup';
 import { M, metres } from '../src/sim/maths';
 import { RULES_VERSION, verify } from '../src/sim/replay';
-import { createWorld, fingerprint, type Input } from '../src/sim/world';
+import { step } from '../src/sim/step';
+import { Button, createWorld, fingerprint, RULES, type Input } from '../src/sim/world';
+import { facing } from '../src/game/timeline';
 // @ts-expect-error plain JavaScript, because Vercel runs it as it is
 import relay from '../api/ws.js';
 
@@ -172,10 +174,48 @@ describe('aim help on a phone', () => {
     Object.assign(w.players[1], { x: metres(5 + distance), y: metres(3.2 + side), shield: 0 });
     return w;
   };
-  it('looks much further to the side for someone close, and leaves a good aim alone', () => {
-    expect(towards(at(6, 1.6), 0, 0, 0, 0)).toBeNull();
-    expect(towards(at(1.6, 0.9), 0, 0, 0, 0)!.yaw).toBeGreaterThan(0);
-    expect(towards(at(1.6, 0), 0, 0, 0, 0)!.yaw).toBeCloseTo(0);
+  it('looks much further to the side for someone close', () => {
+    expect(nearest(at(6, 1.6), 0, 0, 0, 0)).toBeNull();
+    expect(nearest(at(1.6, 0.9), 0, 0, 0, 0)!.right).toBeGreaterThan(0);
+  });
+  it('sends a throw to where someone is walking, so that it hits them', () => {
+    let tried = 0;
+    for (const slot of [0, 1, 2]) for (const way of [-1, 0, 1]) for (const distance of [2.5, 5, 7.5]) {
+      const crumpled = (level: 'off' | 'normal' | 'strong') => {
+        const w = at(distance, 0);
+        w.players[1].vy = way * RULES.walk;
+        w.players[0].slot = slot; // already in your hand
+        const aim = new Aim(); aim.level = level;
+        // The cross is exactly on them. They keep walking sideways.
+        const still: Input = { buttons: 0, yaw: 0, pitch: 0, slot };
+        let hit = false;
+        let blocked = false;
+        for (let i = 0; i < 40 && !hit; i++) { const { y } = w.players[1]; hit = step(w, [i === 0 ? aim.bend(w, 0, { ...still, buttons: Button.throw }) : still, { ...still, buttons: way < 0 ? Button.left : way > 0 ? Button.right : 0 }]).some((e) => e.type === 'hit' && e.who === 1) || hit; blocked ||= !hit && Math.abs(w.players[1].y - y) < Math.abs(way) * RULES.walk * 0.9; }
+        // Someone who is stopped by a desk was not where they were heading
+        return hit ? 'hit' : blocked ? 'blocked' : 'missed';
+      };
+      expect([slot, way, distance, crumpled('strong')]).not.toEqual([slot, way, distance, 'missed']);
+      expect([slot, way, distance, crumpled('normal')]).not.toEqual([slot, way, distance, 'missed']);
+      if (way !== 0 && crumpled('normal') === 'hit' && crumpled('off') !== 'hit') tried++;
+    }
+    // Without the help, the same throws miss
+    expect(tried).toBeGreaterThan(5);
+  });
+  it('leaves the presses alone when it is off, when nobody is near the cross, and when nothing can be thrown', () => {
+    const press: Input = { buttons: Button.throw, yaw: 0, pitch: 0, slot: 1 };
+    const aim = new Aim();
+    expect(aim.bend(at(6, 1.2), 0, press)).toEqual(press);
+    expect(aim.bend(at(6, 0.4), 0, press)).not.toEqual(press);
+    expect(aim.bend(at(6, 0.4), 0, { ...press, buttons: 0 })).toEqual({ ...press, buttons: 0 });
+    const empty = at(6, 0.4); empty.players[0].ammo[1] = 0;
+    expect(aim.bend(empty, 0, press)).toEqual(press);
+    aim.level = 'off';
+    expect(aim.bend(at(6, 0.4), 0, press)).toEqual(press);
+  });
+  it('does not make the picture jerk in a replay', () => {
+    const inputs = [0, 100, 200, 2300, 400, 500, 600, 700].flatMap((yaw) => [0, yaw, 0, 0, 0]);
+    const replay = { version: 1, seed: 1, players: 1, inputs, checks: [] };
+    for (let tick = 3; tick < 7; tick++) for (const part of [0, 0.5, 1]) expect(Math.abs(facing(replay, tick, 0, part).yaw - (tick - 2 + part) * 100)).toBeLessThanOrEqual(100);
   });
   it('knows when the cross is on someone', () => {
     expect(pointing(at(4, 0), 0, 0, 0)).toBe(true);

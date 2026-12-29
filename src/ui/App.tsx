@@ -18,8 +18,8 @@ const SPEEDS = [0.5, 1, 2];
 const WITH = ['a pencil', 'a paper ball', 'an eraser', 'an ink pen', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
-function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
-  const usual = { sensitivity: 1, level: 'easy' as BotLevel, autoReload: true };
+function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean; sound: boolean } {
+  const usual = { sensitivity: 1, level: 'easy' as BotLevel, autoReload: true, sound: true };
   try {
     // What was saved can be old or damaged, so take over only what makes sense.
     const old = JSON.parse(localStorage.getItem(SAVED) ?? '{}') as Record<string, unknown>;
@@ -27,6 +27,7 @@ function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } 
       sensitivity: typeof old.sensitivity === 'number' && old.sensitivity >= 0.3 && old.sensitivity <= 2.5 ? old.sensitivity : usual.sensitivity,
       level: LEVELS.find((l) => l.id === old.level)?.id ?? usual.level,
       autoReload: old.autoReload !== false,
+      sound: old.sound !== false,
     };
   } catch { return usual; }
 }
@@ -38,7 +39,7 @@ export function App() {
   const [level, setLevel] = useState<BotLevel>(() => saved().level);
   const [sensitivity, setSensitivity] = useState(() => saved().sensitivity);
   const [autoReload, setAutoReload] = useState(() => saved().autoReload);
-  const [sound, setSound] = useState(true);
+  const [sound, setSound] = useState(() => saved().sound);
   const [speed, setSpeed] = useState(1);
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const [profile, setProfile] = useState(loadProfile);
@@ -54,9 +55,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.autoReload = autoReload; }
-    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, autoReload })); } catch { /* private window */ }
-  }, [sensitivity, level, autoReload]);
+    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.autoReload = autoReload; session.current.sound.on = sound; }
+    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, autoReload, sound })); } catch { /* private window */ }
+  }, [sensitivity, level, autoReload, sound]);
 
   useEffect(() => saveProfile(profile), [profile]);
 

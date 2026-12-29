@@ -13,6 +13,12 @@ export function Touch({ controls, onPause, choking }: { choking: boolean; contro
   const [ducking, setDucking] = useState(false);
 
   useEffect(() => () => controls.letGo(), [controls]);
+  // When something else takes the screen for a moment, such as a call, every button is let go. Duck has to show that.
+  useEffect(() => {
+    const up = () => setDucking(false);
+    window.addEventListener('blur', up);
+    return () => window.removeEventListener('blur', up);
+  }, []);
   // Stops the browser from using a finger for its own things: going back a page, zooming or selecting text.
   useEffect(() => {
     const stop = (e: TouchEvent) => { if (!(e.target as Element).closest('.pause')) e.preventDefault(); };

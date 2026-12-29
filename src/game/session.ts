@@ -126,6 +126,8 @@ export class Session {
     this.watcher.observe(canvas);
     document.addEventListener('visibilitychange', this.hidden);
     window.addEventListener('pagehide', this.gone);
+    window.addEventListener('pointerdown', this.touched, true);
+    window.addEventListener('keydown', this.touched, true);
     this.menu();
     this.frame = requestAnimationFrame(this.loop);
   }
@@ -139,13 +141,16 @@ export class Session {
     this.view.destroy();
     document.removeEventListener('visibilitychange', this.hidden);
     window.removeEventListener('pagehide', this.gone);
+    window.removeEventListener('pointerdown', this.touched, true);
+    window.removeEventListener('keydown', this.touched, true);
   }
 
   private gone = () => { this.room?.away(); };
+  private touched = () => this.sound.revive();
 
   /** An online match cannot stop for one person, so it keeps running when you switch to another tab. */
   private hidden = () => {
-    if (document.hidden) this.pause(true);
+    if (document.hidden) this.pause(true); else this.sound.revive();
     if (document.hidden && this.room && !this.ticker) {
       // A background tab draws nothing and slows its timers down, but a worker's timer keeps its pace.
       try {
@@ -241,7 +246,8 @@ export class Session {
   }
 
   private recast(place: number, member: Member) {
-    if (!this.cast[place]) return;
+    // Someone waiting for the next match sees the bots behind the menu, and those are nobody we know.
+    if (!this.cast[place] || (!this.host && !this.guest)) return;
     this.cast[place] = member;
     this.view.rename(place, member);
   }
@@ -329,8 +335,8 @@ export class Session {
     const live = this.phase === 'play' && !this.world.over;
     if (guest && this.phase === 'play') {
       guest.smooth(seconds);
-      this.view.draw(guest.shown(), this.before, guest.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, guest.slide);
-    } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving);
+      this.view.draw(guest.shown(), this.before, guest.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, guest.slide, seconds);
+    } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, undefined, seconds);
     this.report();
   }
 
@@ -438,6 +444,8 @@ export class Session {
   }
 
   private notice(events: GameEvent[], w: World) {
+    let crumpled = false;
+    const earned = events.some((e) => e.type === 'reward' && e.who === this.eyes);
     for (const e of events) {
       if (e.type === 'hit' && e.who === this.eyes) {
         this.taken++;
@@ -449,14 +457,18 @@ export class Session {
       }
       if (e.type !== 'out') continue;
       if (e.who === this.eyes) { this.lostStreak = this.inARow; this.inARow = 0; }
-      else if (e.by === this.eyes && w.players[e.by].out === 0) {
-        this.inARow++;
-        this.cheer = { id: this.cheer.id + 1, count: ((this.inARow - 1) % RULES.streak) + 1 };
-        if (this.phase === 'play') this.sound.cheer(this.cheer.count);
-      }
+      else if (e.by === this.eyes) crumpled = true;
       this.notes = [...this.notes, { id: ++this.noteId, by: e.by, who: e.who, how: e.how, at: w.tick, streak: 0 }].slice(-4);
       if (e.who === this.eyes) this.lastOut = { by: e.by, how: e.how };
     }
+    // The rules keep the count, so the cut-in always says the same as the dots on your card.
+    const streak = w.players[this.eyes]?.streak ?? 0;
+    if (crumpled && streak > this.inARow) {
+      // One duster can crumple several at once and jump past the reward. The reward is what matters then.
+      this.cheer = { id: this.cheer.id + 1, count: earned ? RULES.streak : ((streak - 1) % RULES.streak) + 1 };
+      if (this.phase === 'play') this.sound.cheer(this.cheer.count);
+    }
+    this.inARow = streak;
     if (this.notes.length && w.tick - this.notes[0].at > 4 * TICKS) this.notes = this.notes.slice(1);
   }
 

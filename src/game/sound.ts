@@ -15,6 +15,9 @@ export class Sound {
     try { this.a ??= new AudioContext(); void this.a.resume(); } catch { this.on = false; }
   }
 
+  /** A phone call, or another app, can stop our sound. Call this now and then to get it back. */
+  revive() { if (this.a && this.a.state !== 'running' && this.a.state !== 'closed') void this.a.resume().catch(() => {}); }
+
   private get ready() { return this.on && this.a?.state === 'running'; }
 
   play(events: GameEvent[], eyes: number, players: { x: number; y: number }[]) {

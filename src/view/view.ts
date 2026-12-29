@@ -58,6 +58,12 @@ export class View {
   private quality = 1.5;
   private slowFrames = 0;
   private frames = 0;
+  private spent = 0;
+  /** Just lowered the quality: what it was, and how long a frame took then. */
+  private trying: { from: number; frame: number } | null = null;
+  /** Rounds to wait before trying a lower quality again, because it did not help. */
+  private rest = 0;
+  private restFor = 40;
   private time = 0;
 
   constructor(private canvas: HTMLCanvasElement, private calm: boolean) {
@@ -129,17 +135,33 @@ export class View {
     for (const c of [this.camera, this.hands.camera]) { c.aspect = w / h; c.updateProjectionMatrix(); }
   }
 
-  /** If the PC struggles, draw fewer pixels. The rules are not affected. */
+  /**
+   * If the PC or phone struggles, draw fewer pixels. The rules are not affected.
+   * A phone that saves power shows 30 pictures a second whatever we do. Fewer pixels do not help there, so then the sharp picture comes back.
+   */
   private pace(seconds: number) {
     this.frames++;
+    this.spent += seconds;
     if (seconds > 0.024) this.slowFrames++;
     if (this.frames < 150) return;
-    if (this.slowFrames > 75 && this.quality > 0.6) {
-      this.quality = this.quality > 1.2 ? 1 : this.quality > 0.9 ? 0.8 : 0.6;
-      if (this.quality < 0.9) this.room.sun.shadow.autoUpdate = false;
-      this.resize();
+    const frame = this.spent / this.frames;
+    const slow = this.slowFrames > 75;
+    this.frames = this.slowFrames = this.spent = 0;
+    if (this.trying) {
+      const { from, frame: before } = this.trying;
+      this.trying = null;
+      if (slow && frame > before * 0.92) { this.sharpness(from); this.rest = this.restFor; this.restFor *= 2; return; }
     }
-    this.frames = this.slowFrames = 0;
+    if (this.rest > 0) { this.rest--; return; }
+    if (!slow || this.quality <= 0.6) return;
+    this.trying = { from: this.quality, frame };
+    this.sharpness(this.quality > 1.2 ? 1 : this.quality > 0.9 ? 0.8 : 0.6);
+  }
+
+  private sharpness(quality: number) {
+    this.quality = quality;
+    this.room.sun.shadow.autoUpdate = quality >= 0.9;
+    this.resize();
   }
 
   clear() {
@@ -228,10 +250,11 @@ export class View {
   /**
    * `eyes` is the player to look through, or -1 for the menu's view of the whole room.
    * `look` is your live mouse direction, so turning never waits for the next step.
+   * `seconds` is how far the match moves, which is not `real` time in a pause or a fast replay.
    */
-  draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number, slide?: { x: number; y: number; yaw: number }[]) {
+  draw(w: World, before: Moment, part: number, eyes: number, look: { yaw: number; pitch: number } | null, seconds: number, slide: { x: number; y: number; yaw: number }[] | undefined, real: number) {
     this.goTo(w.room);
-    this.pace(seconds);
+    this.pace(real);
     this.time += seconds;
     this.room.move?.(this.time, this.calm);
     if (this.after) { this.drawAfter(w, this.after, seconds); return; }

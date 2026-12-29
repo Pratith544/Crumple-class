@@ -147,7 +147,7 @@ export class GuestMatch {
     return step(this.world, this.guess(this.world.tick)).filter((e) => this.isMine(e));
   }
 
-  isMine(e: GameEvent) { return (e.type === 'throw' || e.type === 'reload' || e.type === 'swing') && e.who === this.me; }
+  isMine(e: GameEvent) { return (e.type === 'throw' || e.type === 'blast' || e.type === 'reload' || e.type === 'swing') && e.who === this.me; }
 
   private guess(tick: number): Input[] {
     return this.latest.map((held, i) => (i === this.me ? this.mine.get(tick) ?? held : { ...held, buttons: tick - this.agreed.tick < SURE ? held.buttons & ~(Button.throw | Button.ruler | Button.reload) : held.buttons & Button.crouch }));

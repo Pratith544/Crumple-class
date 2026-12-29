@@ -140,6 +140,15 @@ export class Controls {
     this.moved = 0.25;
   }
 
+  /** The phone itself has turned this far, in degrees. */
+  tilt(right: number, up: number) {
+    if (!this.live) return;
+    const per = (TURN / 360) * this.slow;
+    this.turning.x += right * per;
+    this.turning.y -= up * per;
+    if (Math.hypot(right, up) > 0.05) this.moved = 0.25;
+  }
+
   /** Moves the aim a little towards a target. */
   nudge(yaw: number, pitch: number) { this.aim(yaw, -pitch); }
   get throwing() { return (this.pressed & Button.throw) !== 0; }

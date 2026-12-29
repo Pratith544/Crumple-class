@@ -9,6 +9,7 @@ import { step, type GameEvent } from '../sim/step';
 import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
 import { Aim, pointing } from './aim';
+import { Gyro, type GyroState } from './gyro';
 import { Bot, type BotLevel } from './bot';
 import { castFor, type Member } from './cast';
 import { scenesOf } from './fates';
@@ -66,6 +67,7 @@ export interface Status {
   winner: number;
   verdict: Verdict | null;
   progress: number;
+  gyro: GyroState;
   ended: boolean;
   /** Playing, but the mouse is not captured yet, because the browser wants a click first. */
   loose: boolean;
@@ -88,6 +90,7 @@ export class Session {
   readonly sound = new Sound();
   readonly controls: Controls;
   readonly aim = new Aim();
+  readonly gyro: Gyro;
   autoReload = true;
   private sinceThrow = 0;
   private view: View;
@@ -147,6 +150,7 @@ export class Session {
   constructor(canvas: HTMLCanvasElement, private onStatus: (s: Status) => void) {
     this.view = new View(canvas, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.controls = new Controls(canvas, () => this.pause(true));
+    this.gyro = new Gyro(this.controls);
     this.watcher = new ResizeObserver(() => this.view.resize());
     this.watcher.observe(canvas);
     document.addEventListener('visibilitychange', this.hidden);
@@ -154,6 +158,7 @@ export class Session {
     window.addEventListener('online', this.back);
     window.addEventListener('pointerdown', this.touched, true);
     window.addEventListener('keydown', this.touched, true);
+    window.addEventListener('click', this.tapped, true);
     this.menu();
     this.frame = requestAnimationFrame(this.loop);
   }
@@ -170,12 +175,16 @@ export class Session {
     window.removeEventListener('online', this.back);
     window.removeEventListener('pointerdown', this.touched, true);
     window.removeEventListener('keydown', this.touched, true);
+    window.removeEventListener('click', this.tapped, true);
+    this.gyro.sleep();
   }
 
   /** A page that the browser only puts aside comes back as it was. */
   private gone = (e: PageTransitionEvent) => { if (!e.persisted) this.room?.away(); };
   private back = () => this.room?.wake();
   private touched = () => this.sound.revive();
+  /** On an iPhone, every visit needs a tap before the gyro works again. */
+  private tapped = () => void this.gyro.wake();
 
   /** An online match cannot stop for one person, so it keeps running when you switch to another tab. */
   private hidden = () => {
@@ -677,7 +686,7 @@ export class Session {
       reward: kindOf(w, REWARD), cheer: this.cheer, lostStreak: this.lostStreak, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, inked: this.inked, lastOut: this.lastOut,
       scene: this.scene, winner: w.winner, verdict: this.match?.verdict ?? null, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
-      waiting: guest?.waiting ?? false,
+      waiting: guest?.waiting ?? false, gyro: this.gyro.state,
       progress: this.phase === 'replay' ? Math.round((w.tick / this.length) * 1000) / 1000 : 0,
     };
     const text = JSON.stringify(status);

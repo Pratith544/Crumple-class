@@ -46,6 +46,7 @@ After each match the game replays it in the background and compares the two once
 - What the teacher does to whom after a match: `src/game/fates.ts`. What the teacher says: `src/ui/Ending.tsx`
 - Aim help on phones: `HELP` in `src/game/aim.ts` has the numbers for Normal and Strong
 - Where the buttons are on a phone, before a player moves them: `USUAL` in `src/ui/layout.ts`. The editor is `src/ui/Editor.tsx`
+- Aiming by turning the phone: `src/game/gyro.ts`. It is off until a player chooses it
 - How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`
 - Damage, reloads, match length: `SUPPLIES` and `RULES` in `src/sim/world.ts`

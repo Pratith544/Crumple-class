@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AimHelp } from '../game/aim';
 import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
+import type { GyroMode, GyroState } from '../game/gyro';
 import { fatesOf, ranked } from '../game/fates';
 import { Session, type Note, type Status } from '../game/session';
 import { lastClass } from '../net/last';
@@ -21,18 +22,21 @@ import { Who } from './Who';
 
 const LEVELS: { id: BotLevel; name: string }[] = [{ id: 'easy', name: 'Easy' }, { id: 'normal', name: 'Normal' }, { id: 'hard', name: 'Hard' }];
 const AIMS: { id: AimHelp; name: string }[] = [{ id: 'off', name: 'Off' }, { id: 'normal', name: 'Normal' }, { id: 'strong', name: 'Strong' }];
+const GYROS: { id: GyroMode; name: string }[] = [{ id: 'off', name: 'Off' }, { id: 'throwing', name: 'Throwing' }, { id: 'always', name: 'Always' }];
 const SPEEDS = [0.5, 1, 2];
 const WITH = ['a pencil', 'a paper ball', 'an eraser', 'an ink pen', 'a duster', 'a conical flask', 'a ruler'];
 const SAVED = 'crumple-class';
 
-function saved(): { sensitivity: number; level: BotLevel; aim: AimHelp; autoReload: boolean; sound: boolean } {
-  const usual = { sensitivity: 1, level: 'easy' as BotLevel, aim: 'normal' as AimHelp, autoReload: true, sound: true };
+function saved(): { sensitivity: number; level: BotLevel; aim: AimHelp; gyro: GyroMode; gyroSpeed: number; autoReload: boolean; sound: boolean } {
+  const usual = { gyro: 'off' as GyroMode, gyroSpeed: 1.5, sensitivity: 1, level: 'easy' as BotLevel, aim: 'normal' as AimHelp, autoReload: true, sound: true };
   try {
     // What was saved can be old or damaged, so take over only what makes sense.
     const old = JSON.parse(localStorage.getItem(SAVED) ?? '{}') as Record<string, unknown>;
     return {
       sensitivity: typeof old.sensitivity === 'number' && old.sensitivity >= 0.3 && old.sensitivity <= 2.5 ? old.sensitivity : usual.sensitivity,
       level: LEVELS.find((l) => l.id === old.level)?.id ?? usual.level,
+      gyro: GYROS.find((g) => g.id === old.gyro)?.id ?? usual.gyro,
+      gyroSpeed: typeof old.gyroSpeed === 'number' && old.gyroSpeed >= 0.5 && old.gyroSpeed <= 4 ? old.gyroSpeed : usual.gyroSpeed,
       aim: AIMS.find((a) => a.id === old.aim)?.id ?? usual.aim,
       autoReload: old.autoReload !== false,
       sound: old.sound !== false,
@@ -46,6 +50,8 @@ export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [level, setLevel] = useState<BotLevel>(() => saved().level);
   const [sensitivity, setSensitivity] = useState(() => saved().sensitivity);
+  const [gyro, setGyro] = useState(() => saved().gyro);
+  const [gyroSpeed, setGyroSpeed] = useState(() => saved().gyroSpeed);
   const [aim, setAim] = useState(() => saved().aim);
   const [autoReload, setAutoReload] = useState(() => saved().autoReload);
   const [sound, setSound] = useState(() => saved().sound);
@@ -67,9 +73,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.aim.level = aim; session.current.autoReload = autoReload; session.current.sound.on = sound; }
-    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, aim, autoReload, sound })); } catch { /* private window */ }
-  }, [sensitivity, level, aim, autoReload, sound]);
+    if (session.current) { session.current.controls.sensitivity = sensitivity; session.current.aim.level = aim; session.current.gyro.speed = gyroSpeed; session.current.gyro.mode = touch ? gyro : 'off'; if (gyro === 'off') session.current.gyro.sleep(); session.current.autoReload = autoReload; session.current.sound.on = sound; }
+    try { localStorage.setItem(SAVED, JSON.stringify({ sensitivity, level, aim, gyro, gyroSpeed, autoReload, sound })); } catch { /* private window */ }
+  }, [sensitivity, level, aim, gyro, gyroSpeed, touch, autoReload, sound]);
 
   useEffect(() => saveProfile(profile), [profile]);
 
@@ -121,7 +127,9 @@ export function App() {
   const watch = (from = 0) => { changeSpeed(1); session.current?.watch(from); };
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
   const fates = fatesOf(status?.scores ?? []);
-  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} aim={aim} setAim={setAim} autoReload={autoReload} setAutoReload={setAutoReload} />;
+  // An iPhone asks for permission, and it only does that right inside a tap.
+  const chooseGyro = (mode: GyroMode) => { setGyro(mode); const g = session.current!.gyro; g.mode = mode; void g.wake(true); };
+  const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} aim={aim} setAim={setAim} gyro={gyro} setGyro={chooseGyro} gyroSpeed={gyroSpeed} setGyroSpeed={setGyroSpeed} gyroState={status?.gyro ?? 'unknown'} autoReload={autoReload} setAutoReload={setAutoReload} />;
 
   const lastButton = last && canGoOnline && !hasInvite() && <button className="back" onClick={goBack}>Go back to class {last.code}</button>;
 
@@ -225,12 +233,22 @@ function Page({ children }: { children: React.ReactNode }) {
   return <div className="page">{children}</div>;
 }
 
-function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, aim, setAim, autoReload, setAutoReload }: { touch: boolean; aim: AimHelp; setAim: (a: AimHelp) => void; autoReload: boolean; setAutoReload: (on: boolean) => void; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
+function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, aim, setAim, gyro, setGyro, gyroSpeed, setGyroSpeed, gyroState, autoReload, setAutoReload }: { gyro: GyroMode; setGyro: (m: GyroMode) => void; gyroSpeed: number; setGyroSpeed: (n: number) => void; gyroState: GyroState; touch: boolean; aim: AimHelp; setAim: (a: AimHelp) => void; autoReload: boolean; setAutoReload: (on: boolean) => void; sensitivity: number; setSensitivity: (n: number) => void; sound: boolean; toggleSound: () => void }) {
   return (
     <div className="settings">
       <label htmlFor="speed">{touch ? 'Turning speed' : 'Mouse speed'}</label>
       <input id="speed" type="range" min={0.3} max={2.5} step={0.1} value={sensitivity} onChange={(e) => setSensitivity(Number(e.target.value))} />
       {touch && <div className="aims"><span id="aim">Aim help</span><div className="choice" role="group" aria-labelledby="aim">{AIMS.map((a) => <button key={a.id} aria-pressed={aim === a.id} onClick={() => setAim(a.id)}>{a.name}</button>)}</div></div>}
+      {touch && (
+        <div className="aims">
+          <span id="gyro">Gyro</span><div className="choice" role="group" aria-labelledby="gyro">{GYROS.map((g) => <button key={g.id} aria-pressed={gyro === g.id} onClick={() => setGyro(g.id)}>{g.name}</button>)}</div>
+          {gyro !== 'off' && <><label htmlFor="tilt">Gyro speed</label><input id="tilt" type="range" min={0.5} max={4} step={0.1} value={gyroSpeed} onChange={(e) => setGyroSpeed(Number(e.target.value))} /></>}
+          <p className={gyroState === 'refused' || gyroState === 'missing' ? 'small bad' : 'small'} role="status">{gyro === 'off' ? 'Aim by turning your phone.'
+            : gyroState === 'refused' ? 'Your phone said no. Close this tab, open the game again, and choose Allow when it asks about motion.'
+              : gyroState === 'missing' ? 'This phone or browser does not share its gyro.'
+                : gyro === 'throwing' ? 'Hold Throw and turn your phone to aim.' : 'Turn your phone to look around.'}</p>
+        </div>
+      )}
       <div className="toggles">
         <button onClick={() => setAutoReload(!autoReload)}>{autoReload ? 'Auto reload on' : 'Auto reload off'}</button>
         <button onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button>

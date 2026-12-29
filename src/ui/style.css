@@ -188,3 +188,4 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
   .marks.many { font-size: 14px; } .marks.many li { padding: 0; } .marks.many .who { font-size: 12px; } .marks.many em { font-size: 12px; } .marks.many .fate { font-size: 11px; padding-block: 0; }
 }
 .fingers .notes .who:first-child:has(+ .using + .who) { flex: none; }
+.people li > button { flex: none; min-height: 0; padding: 3px 10px; font-size: 13px; } .people li > span { white-space: nowrap; font-size: 13px; }

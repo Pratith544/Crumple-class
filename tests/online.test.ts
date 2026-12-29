@@ -1,15 +1,16 @@
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { WebSocket as Socket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pointing, towards } from '../src/game/aim';
 import { Bot } from '../src/game/bot';
 import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
 import { GuestMatch, HostMatch, stepsFrom } from '../src/net/match';
 import { Room, type RoomEvents } from '../src/net/room';
-import { packPresses, packSteps, readPresses, readSteps } from '../src/net/wire';
+import { packPresses, packSteps, readPresses, readSteps, WIRE } from '../src/net/wire';
 import { shouldTopUp } from '../src/game/topup';
 import { M, metres } from '../src/sim/maths';
-import { verify } from '../src/sim/replay';
+import { RULES_VERSION, verify } from '../src/sim/replay';
 import { createWorld, fingerprint, type Input } from '../src/sim/world';
 // @ts-expect-error plain JavaScript, because Vercel runs it as it is
 import relay from '../api/ws.js';
@@ -235,7 +236,7 @@ describe('a class through the relay', () => {
   afterAll(() => { (relay as Server).closeAllConnections(); (relay as Server).close(); });
 
   const until = async (test: () => boolean, what: string) => { for (let i = 0; i < 200; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`Waited too long: ${what}`); };
-  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {} };
+  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {}, benched() {} };
 
   it('lets friends in, starts a match, carries it, and notices who leaves', async () => {
     const heard: { place: number; from: number }[] = [];
@@ -329,6 +330,101 @@ describe('a class through the relay', () => {
     expect(starts[1]).toMatchObject({ who: 'Bo', me: 1 });
     host.leave(); bo.leave();
   }, 20_000);
+
+  it('lets the host take someone out, and lock the door', async () => {
+    const left: number[] = [];
+    const host = new Room(true, '', { name: 'H', look: 0 }, { ...nothing, left: (p) => left.push(p) }, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    const join = (name: string) => new Room(false, host.code, { name, look: 1 }, nothing, 'relay', address);
+    const [good, bad] = [join('Good'), join('Bad')];
+    await until(() => host.view().people.length === 3, 'both');
+    host.begin(1, castFor(host.players, 3));
+    const n = host.view().people.findIndex((p) => p.name === 'Bad');
+    host.remove(n);
+    await until(() => bad.view().state === 'closed', 'Bad being told');
+    expect(bad.view().problem).toMatch(/took you out/);
+    expect(left).toEqual([n]);
+    host.lock(true);
+    const late = join('Late');
+    await until(() => late.view().state === 'closed', 'Late being turned away');
+    expect(late.view().problem).toMatch(/locked/);
+    expect(good.view().state).toBe('open');
+    expect(host.view().people.map((p) => p.name)).toEqual(['H', 'Good']);
+    host.leave(); good.leave();
+  }, 20_000);
+
+  it('survives any junk that other people send', async () => {
+    let n = 5; const r = (k: number) => { n = (n * 48271) % 2147483647; return n % k; };
+    const odd = [null, -1, 0, 1, 1e300, 4294967295, 'x'.repeat(5000), '\u202eevil', {}, [], [null], [{ name: {} }], true, '<img src=x onerror=alert(1)>', { name: 7, look: -3, bot: 'yes' }];
+    const kinds = ['hello', 'ping', 'pong', 'need', 'who', 'no', 'class', 'start', 'check', 'renamed', 'toString', '__proto__'];
+    const junk = () => {
+      if (r(3) === 0) return Uint8Array.from({ length: 1 + r(90) }, (_, i) => (i === 0 ? r(4) : r(256)));
+      const m: Record<string, unknown> = { t: kinds[r(kinds.length)] };
+      for (const k of ['name', 'look', 'wire', 'rules', 'at', 'match', 'from', 'why', 'people', 'total', 'level', 'playing', 'seed', 'cast', 'place', 'index', 'value', 'member']) if (r(2)) m[k] = odd[r(odd.length)];
+      const text = new TextEncoder().encode(JSON.stringify(m)); const out = new Uint8Array(text.length + 1); out.set(text, 1); return out;
+    };
+    const cast = castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 2);
+    const match = new HostMatch(1, cast, 'easy');
+    const game = new GuestMatch(1, 2, 1);
+    const seen: { cast: Member[]; seed: number; me: number }[] = [];
+    const events: RoomEvents = { ...nothing, presses: (_, from, inputs) => match.take(1, from, inputs), start: (_m, seed, c, me) => { seen.push({ cast: c, seed, me }); new GuestMatch(seed, c.length, me); }, steps: (from, steps, margin) => game.receive(from, steps, margin), check: (i, v) => game.check(i, v), renamed: (_, m) => seen.push({ cast: [m], seed: 0, me: 0 }) };
+    type Inside = { hear(id: string, link: object, b: Uint8Array): void; hearHost(link: object, b: Uint8Array): void; state: string } & Pick<Room, 'view' | 'begin' | 'leave'>;
+    const [host, guest] = [true, false].map((hosting) => new Room(hosting, 'ABCDE', { name: 'Me', look: 0 }, events, 'direct') as unknown as Inside);
+    let sent = 0;
+    const link = () => ({ relayed: false, ready: true, heard: 0, send: () => { sent++; }, close() {} });
+    const hello = new TextEncoder().encode('\0' + JSON.stringify({ t: 'hello', wire: WIRE, rules: RULES_VERSION, name: 'B', look: 1 }));
+    host.hear('abcdefgh', link(), hello);
+    host.begin(1, cast);
+    for (let i = 0; i < 20_000; i++) {
+      host.hear(['abcdefgh', 'zzzzzzz1'][r(2)], link(), junk());
+      if (host.view().people.length < 2) host.hear('abcdefgh', link(), hello);
+      guest.state = 'open'; guest.hearHost(link(), junk());
+      if (i % 50 === 0) { match.advance({ buttons: r(256), yaw: r(65536), pitch: 0, slot: 0 }); game.catchUp(); }
+    }
+    expect(sent).toBeGreaterThan(0);
+    for (const w of [match.world, game.agreed]) for (const p of w.players) expect([p.x, p.y, p.hp, p.yaw, p.pitch].every(Number.isInteger)).toBe(true);
+    for (const m of [...seen.flatMap((s) => s.cast), ...host.view().people, ...guest.view().people]) {
+      expect([...m.name].length).toBeLessThanOrEqual(26);
+      expect(m.name).not.toMatch(/[\u0000-\u001f\u202a-\u202e]/);
+      expect(Number.isInteger(m.look) && m.look >= 0 && m.look < 10).toBe(true);
+    }
+    // The same connection shouting is not listened to for long.
+    const loud = link(); sent = 0;
+    for (let i = 0; i < 5000; i++) host.hear('zzzzzzz1', loud, new TextEncoder().encode('\0{"t":"ping"}'));
+    expect(sent).toBeLessThan(600);
+    host.leave(); guest.leave();
+  }, 40_000);
+
+  it('keeps the relay running, whatever strangers do to it', async () => {
+    const port = Number(new URL(address).port);
+    const strange = (path: string, bytes?: number[]) => new Promise<void>((done) => {
+      const s = connect(port, '127.0.0.1');
+      s.on('error', () => {}); s.on('close', () => done());
+      s.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+      if (bytes) s.write(Buffer.from(bytes));
+      setTimeout(() => s.destroy(), 150);
+    });
+    await strange('//');
+    await strange('/api/ws?class=bad', [255, 255, 1, 2, 3, 4]); // each of these used to stop the whole relay
+    await strange('/api/ws?role=host&class=JUNKY&id=abcdefgh', [0x81, 0xfe, 1]);
+    const open = (role: string, code: string, id: string, localAddress = '127.0.0.1') => new Promise<{ s: Socket; code: () => number }>((done) => {
+      let closed = 0;
+      const s = new Socket(`${address}?role=${role}&class=${code}&id=${id}`, { localAddress });
+      s.on('error', () => {}); s.on('close', (c) => { closed = c; done({ s, code: () => closed }); }); s.on('open', () => setTimeout(() => done({ s, code: () => closed }), 25));
+    });
+    const letters = (n: number) => 'QX' + String.fromCharCode(65 + (n % 26), 65 + Math.floor(n / 26), 65);
+    const greedy = await Promise.all(Array.from({ length: 90 }, (_, i) => open('host', letters(i), 'greedy' + String(i).padStart(2, '0'), '127.0.0.9')));
+    expect(greedy.filter((g) => g.code() === 0).length).toBe(20);
+    const other = await open('host', 'FINEE', 'someone1', '127.0.0.8');
+    expect(other.code()).toBe(0); // someone else can still open a class
+    let got = 0; other.s.on('message', (d: Buffer) => { got += d.length; });
+    const flood = await open('guest', 'FINEE', 'flooder1', '127.0.0.9');
+    for (let i = 0; i < 300; i++) if (flood.s.readyState === 1) flood.s.send(Buffer.alloc(1500));
+    await until(() => flood.code() !== 0, 'the flood being cut off');
+    expect(flood.code()).toBe(4029);
+    expect(got).toBeLessThan(80_000);
+    [...greedy, other].forEach((g) => g.s.terminate());
+  }, 30_000);
 
   it('turns away strangers', async () => {
     const codes = await Promise.all(['role=guest&class=ZZZZZ&id=abcdefgh', 'role=host&class=bad&id=abcdefgh', 'role=host&class=ABCDE&id=x'].map((q) =>

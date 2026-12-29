@@ -72,3 +72,11 @@ Raise `WIRE` in `src/net/wire.ts` when the messages change.
 The game works in a phone's browser, upright or on its side. The left thumb walks, the right thumb looks, and Throw can be held and dragged to aim.
 `src/ui/Touch.tsx` holds the buttons and `src/game/aim.ts` the gentle aim help that only touch screens get.
 To try a copy you are changing, run `npm run dev -- --host` and open the address it shows on a phone on the same Wi-Fi.
+
+## Safety
+
+- The relay (`api/ws.js`) is open to the internet, so nothing that arrives may stop it. It limits how much one connection may send and how many connections and classes one internet address may have. The numbers are at the top of the file.
+- Everything another player's computer sends is checked before use, in `src/net/room.ts` and `src/net/wire.ts`. Guests only send which buttons they press, so they cannot change their score, health or position.
+- The host can remove people and lock the class.
+- On the website, browsers run only the game's own script (`onlyOurScript` in `vite.config.ts`), and other sites cannot show the game inside their page (`headers` in `vercel.json`). If you add another service, such as a new server to talk to, add it to `connect-src` there.
+- Not covered: a host decides what happens in their match, so a cheating host can cheat. Direct connections let players' computers see each other's internet address, as in any game without its own servers.

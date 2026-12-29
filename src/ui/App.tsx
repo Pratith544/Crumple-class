@@ -6,7 +6,7 @@ import { Session, type Note, type Status } from '../game/session';
 import { CLASSROOM } from '../sim/room';
 import { DUSTER, PEN, REWARD, RULES, SUPPLIES } from '../sim/world';
 import { Cheer } from './Cheer';
-import { forgetInvite, Friends, invite, Lobby } from './Class';
+import { forgetInvite, Friends, invite, Lobby, People } from './Class';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
@@ -20,7 +20,15 @@ const SAVED = 'crumple-class';
 
 function saved(): { sensitivity: number; level: BotLevel; autoReload: boolean } {
   const usual = { sensitivity: 1, level: 'easy' as BotLevel, autoReload: true };
-  try { return { ...usual, ...JSON.parse(localStorage.getItem(SAVED) ?? '{}') }; } catch { return usual; }
+  try {
+    // What was saved can be old or damaged, so take over only what makes sense.
+    const old = JSON.parse(localStorage.getItem(SAVED) ?? '{}') as Record<string, unknown>;
+    return {
+      sensitivity: typeof old.sensitivity === 'number' && old.sensitivity >= 0.3 && old.sensitivity <= 2.5 ? old.sensitivity : usual.sensitivity,
+      level: LEVELS.find((l) => l.id === old.level)?.id ?? usual.level,
+      autoReload: old.autoReload !== false,
+    };
+  } catch { return usual; }
 }
 
 export function App() {
@@ -104,7 +112,7 @@ export function App() {
 
       {phase === 'menu' && status && (
         <Page>
-          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} />
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} />
             : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>
@@ -127,6 +135,7 @@ export function App() {
         <Page>
           <h2>{room ? 'Taking a break' : 'Paused'}</h2>
           {room && <p>The match carries on without you.</p>}
+          {room?.hosting && room.people.length > 1 && <People room={room} remove={(n) => session.current?.removeFromRoom(n)} />}
           <button className="main" onClick={(e) => { e.currentTarget.blur(); session.current?.pause(false); }}>Back to class</button>
           {settings}
           {touch && <FullScreen />}

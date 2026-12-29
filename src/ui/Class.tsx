@@ -48,8 +48,22 @@ export function Friends({ enter, back }: { enter: (code: string | null) => void;
   );
 }
 
-export function Lobby({ room, levels, setUp, start, leave }: {
-  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number) => void; start: () => void; leave: () => void;
+export function People({ room, remove }: { room: RoomView; remove: (n: number) => void }) {
+  return (
+    <ul className="people">
+      {room.people.map((p, i) => (
+        <li key={i}>
+          <img src={portrait(p.look)} alt="" width="36" height="36" /><b>{p.name}{p.you ? ' (you)' : ''}</b>
+          <span>{p.host ? 'host' : p.ping > 0 ? `${p.ping} ms${p.relayed ? ', relayed' : ''}` : ''}</span>
+          {room.hosting && !p.host && <button aria-label={`Remove ${p.name} from the class`} onClick={() => remove(i)}>Remove</button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Lobby({ room, levels, setUp, start, leave, lock, remove }: {
+  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number) => void;
 }) {
   const [copied, setCopied] = useState('');
   const link = `${location.origin}${location.pathname}?class=${room.code}`;
@@ -81,11 +95,7 @@ export function Lobby({ room, levels, setUp, start, leave }: {
   return (
     <>
       <h2>Class {room.code}</h2>
-      <ul className="people">
-        {room.people.map((p, i) => (
-          <li key={i}><img src={portrait(p.look)} alt="" width="36" height="36" /><b>{p.name}{p.you ? ' (you)' : ''}</b><span>{p.host ? 'host' : p.ping > 0 ? `${p.ping} ms${p.relayed ? ', relayed' : ''}` : ''}</span></li>
-        ))}
-      </ul>
+      <People room={room} remove={remove} />
       {room.hosting ? (
         <>
           <button onClick={send}>Invite friends</button>
@@ -105,6 +115,7 @@ export function Lobby({ room, levels, setUp, start, leave }: {
           <button className="main" disabled={room.total < 2} onClick={start}>{room.total < 2 ? 'Waiting for a friend to join…' : 'Start the paper fight'}</button>
         </>
       ) : <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
+      {room.hosting && people > 1 && <button onClick={() => lock(!room.locked)}>{room.locked ? 'Locked: let new people in' : 'Lock the class: nobody new'}</button>}
       <button className="link" onClick={leave}>{room.hosting ? 'Close the class' : 'Leave the class'}</button>
     </>
   );

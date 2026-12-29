@@ -3,7 +3,7 @@ import type { Member } from '../game/cast';
 import { M } from '../sim/maths';
 import { inputsAt, Recorder } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, createWorld, IDLE, type Input, type World } from '../sim/world';
+import { Button, createWorld, IDLE, RULES, type Input, type World } from '../sim/world';
 
 /*
  * How online play works
@@ -154,6 +154,8 @@ export class GuestMatch {
   }
 
   receive(from: number, steps: Input[][], margin: number) {
+    // Something is wrong with these: too many or too few players, or steps from after the end of the match.
+    if (from + steps.length > RULES.matchTicks + 1 || steps.some((s) => s.length !== this.agreed.players.length)) return;
     steps.forEach((inputs, i) => { if (from + i >= this.agreed.tick) this.news.set(from + i, inputs); });
     if (margin === UNKNOWN || this.settle > 0) return;
     this.margins.push(margin);

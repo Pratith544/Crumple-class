@@ -115,6 +115,7 @@ export class Session {
   /** Guest: seconds since asking for lost steps, and the first step that was asked for. */
   private asked = 9;
   private askedFor = -1e9;
+  private stranded = 0;
   private watcher: ResizeObserver;
   private ticker: Worker | null = null;
 
@@ -206,6 +207,7 @@ export class Session {
       left: (place) => this.takeOver(place),
       seat: (person) => this.seat(person),
       renamed: (place, member) => this.recast(place, member),
+      benched: () => { if (this.guest) this.menu(); },
     });
   }
 
@@ -216,6 +218,8 @@ export class Session {
   }
 
   setUpRoom(level: BotLevel, bots: number) { this.room?.setUp(level, bots); }
+  lockRoom(on: boolean) { this.room?.lock(on); }
+  removeFromRoom(n: number) { this.room?.remove(n); }
 
   /** Host: starts the match for everyone in the class. */
   startRoom() {
@@ -312,14 +316,14 @@ export class Session {
     // After a long gap, such as a hidden tab, carry on from here and don't race to catch up.
     const seconds = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    const { guest } = this;
     const online = this.phase === 'play' && this.room !== null;
     const moving = this.paused && !online ? 0 : seconds * (this.phase === 'replay' ? this.speed : 1);
     if (this.phase === 'play' && !this.paused) this.controls.turn(seconds);
-    const agreed = this.phase === 'play' && guest ? this.hearNews(guest, seconds) : [];
+    const agreed = this.phase === 'play' && this.guest ? this.hearNews(this.guest, seconds) : [];
+    const { guest } = this;
     this.owed += moving * (this.phase === 'play' && guest ? guest.pace(seconds) : 1);
     while (this.owed >= STEP) { this.owed -= STEP; this.advance(); }
-    if (agreed.length > 0) this.happened(agreed, guest!.agreed);
+    if (agreed.length > 0 && guest) this.happened(agreed, guest.agreed);
     this.teach(seconds);
     if (!drawing) return;
     const live = this.phase === 'play' && !this.world.over;
@@ -352,6 +356,9 @@ export class Session {
     const from = guest.agreed.tick;
     // Ask for steps that are missing even while newer ones keep coming in, and at once if the last answer has been used up.
     if ((guest.gap !== null && (this.asked > 0.6 || from >= this.askedFor + LONGEST * 5)) || (guest.waiting && this.quiet > 0.25 && this.asked > 0.25)) { this.room?.sendNeed(from); this.asked = 0; this.askedFor = from; }
+    // The host's match is over, but its last steps never came. Go back to the class instead of waiting for ever.
+    this.stranded = this.room && !this.room.hostPlaying && !guest.agreed.over ? this.stranded + seconds : 0;
+    if (this.stranded > 8) { this.stranded = 0; this.menu(); return []; }
     const events = guest.catchUp();
     if (guest.agreed.tick - from > 3 * TICKS) {
       // Came in during the match, or was away for a while: skip the noise of what was missed, and look the way this player now looks.

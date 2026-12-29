@@ -20,9 +20,9 @@ const pick = <T,>(list: readonly T[]) => list[Math.floor(Math.random() * list.le
 export const guestName = () => `Guest ${pick(GUESTS)}`;
 
 /** Names come from other people's computers, so keep them short and on one line. */
-export function cleanName(name: unknown): string {
+export function cleanName(name: unknown, most = 16): string {
   const text = String(name ?? '').normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
-  return [...text].slice(0, 16).join('').trim();
+  return [...text].slice(0, most).join('').trim();
 }
 export const cleanLook = (look: unknown) => (Number.isInteger(look) ? Math.abs(look as number) % LOOKS : 0);
 

@@ -18,6 +18,8 @@ export interface RoomView {
   /** People and bots together. */
   total: number;
   bots: number;
+  /** Nobody new can come in. */
+  locked: boolean;
   /** Guest: no answer from this class yet, but still trying. */
   slow: boolean;
   level: BotLevel;
@@ -40,12 +42,14 @@ export interface RoomEvents {
   seat(me: Me): number;
   /** Guest: the place now belongs to a bot. */
   renamed(place: number, member: Member): void;
+  /** Guest: the host has given this guest's place to someone else, so wait for the next match. */
+  benched(): void;
 }
 
 /** One way to reach one other computer. A person can have two at once: directly, and through the relay. */
-interface Link { relayed: boolean; ready: boolean; heard: number; send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
+interface Link { /** Messages since `since`, and when it last introduced itself. */ count?: number; since?: number; hello?: number; relayed: boolean; ready: boolean; heard: number; send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
 
-interface Person { id: string; name: string; look: number; links: Link[]; place: number; ping: number; heard: number }
+interface Person { id: string; name: string; look: number; links: Link[]; place: number; ping: number; heard: number; asked?: number }
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const PREFIX = 'crumple-class-1-';
@@ -53,6 +57,10 @@ const GONE_AFTER = 12_000;
 const STALE_AFTER = 4_000;
 /** An open connection that has gone this quiet is broken, even if the browser has not noticed. Phones do this after a sleep. */
 const DEAD_AFTER = 6_000;
+/** The most messages a second to listen to from one connection. The game itself sends about 65. */
+const MOST_A_SECOND = 250;
+/** Direct connections that have not said who they are. */
+const MOST_STRANGERS = 20;
 
 const random = (length: number, from: string) => Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => from[n % from.length]).join('');
 export const cleanCode = (text: string) => text.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
@@ -96,6 +104,9 @@ export class Room {
   private peer: Peer | null = null;
   private socket: WebSocket | null = null;
   private place = 0;
+  locked = false;
+  private removed = new Set<string>();
+  private strangers = 0;
   /** Host: when the relay last showed any sign of life. */
   private relayHeard = 0;
   private socketTried = 0;
@@ -120,7 +131,7 @@ export class Room {
     const people = this.hosting
       ? [mine, ...[...this.people.values()].map((p) => ({ name: p.name, look: p.look, you: false, host: false, ping: p.ping, relayed: this.best(p)?.relayed ?? false }))]
       : this.told;
-    return { code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
+    return { code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), locked: this.locked, slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
   }
 
   leave() {
@@ -146,6 +157,18 @@ export class Room {
   // ---------------------------------------------------------------- Host
 
   setUp(level: BotLevel, bots: number) { this.level = level; this.bots = Math.max(0, Math.min(MOST - 1 - this.people.size, bots)); this.tellAll(); }
+
+  /** Whether new people can come in. Those who are in stay in. */
+  lock(on: boolean) { this.locked = on; this.tellAll(); }
+
+  /** Takes someone out of the class. `n` is their place in the list of people, where 0 is the host. */
+  remove(n: number) {
+    const person = [...this.people.values()][n - 1];
+    if (!person) return;
+    this.removed.add(person.id);
+    this.say(person, { t: 'no', why: 'The host took you out of this class.' });
+    this.drop(person);
+  }
 
   /** The people who will be in the next match, the host first. */
   get players(): Me[] { return [this.me, ...[...this.people.values()].map(({ name, look }) => ({ name, look }))]; }
@@ -176,12 +199,12 @@ export class Room {
 
   private tellAll() {
     const { people, total, level, playing } = this.view();
-    [...this.people.values()].forEach((p, i) => this.say(p, { t: 'class', people: people.map((q, n) => ({ ...q, you: n === i + 1 })), total, level, playing }));
+    [...this.people.values()].forEach((p, i) => this.say(p, { t: 'class', people: people.map((q, n) => ({ ...q, you: n === i + 1 })), total, level, playing, place: p.place }));
     this.events.change();
   }
 
   private hear(id: string, link: Link, bytes: Uint8Array) {
-    if (this.state === 'closed') return;
+    if (this.state === 'closed' || tooMany(link)) return;
     link.heard = Date.now();
     const person = this.people.get(id);
     if (person) {
@@ -200,14 +223,19 @@ export class Room {
     if (!person) { if (m.t === 'ping') link.send(packTalk({ t: 'who' })); return; }
     if (m.t === 'ping') { link.send(packTalk({ t: 'pong', at: m.at })); if (this.match > 0 && person.place > 0 && m.match !== this.match) this.sayStart(person); }
     if (m.t === 'pong' && typeof m.at === 'number') person.ping = Math.max(1, Math.min(9999, Math.round(performance.now() - m.at)));
-    if (m.t === 'need' && Number.isInteger(m.from) && person.place > 0) this.events.need(person.place, m.from as number);
+    // Each answer is a thousand steps, so once in a while is enough.
+    if (m.t === 'need' && Number.isInteger(m.from) && person.place > 0 && Date.now() - (person.asked ?? 0) > 150) { person.asked = Date.now(); this.events.need(person.place, m.from as number); }
     if (m.t === 'bye') this.drop(person);
   }
 
   private welcome(id: string, link: Link, m: Record<string, unknown>) {
     const no = (why: string) => { link.send(packTalk({ t: 'no', why })); };
     if (m.wire !== WIRE || m.rules !== RULES_VERSION) { no('Your game and the host’s are different versions. Reload the page on both.'); return; }
+    if (this.removed.has(id)) { no('The host took you out of this class.'); return; }
     const known = this.people.get(id);
+    if (known && link.hello && Date.now() - link.hello < 500) return;
+    link.hello = Date.now();
+    if (!known && this.locked) { no('This class is locked. Ask the host to unlock it.'); return; }
     if (!known && this.people.size + 1 >= MOST) { no(`This class is full. ${MOST} people can play together.`); return; }
     const person = known ?? { id, name: '', look: 0, links: [], place: 0, ping: 0, heard: Date.now() };
     person.name = cleanName(m.name) || 'Guest';
@@ -221,7 +249,7 @@ export class Room {
 
   private drop(person: Person) {
     if (!this.people.delete(person.id)) return;
-    person.links.forEach((l) => l.close());
+    setTimeout(() => person.links.forEach((l) => l.close()), 200); // a last message may still be on its way
     if (person.place > 0 && this.match > 0) this.events.left(person.place);
     // Someone may have been waiting for a place
     const next = [...this.people.values()].find((p) => p.place === 0);
@@ -242,7 +270,7 @@ export class Room {
     if (!m) return;
     if (m.t === 'ping') link.send(packTalk({ t: 'pong', at: m.at }));
     if (m.t === 'who') this.hello(link);
-    if (m.t === 'no') this.close(typeof m.why === 'string' ? m.why.slice(0, 200) : 'You could not join this class.');
+    if (m.t === 'no') this.close(typeof m.why === 'string' ? cleanName(m.why, 200) : 'You could not join this class.');
     if (m.t === 'bye') this.close('The host closed the class.');
     if (m.t === 'class' && Array.isArray(m.people)) {
       this.state = 'open';
@@ -252,9 +280,11 @@ export class Room {
       this.toldTotal = Math.max(1, Math.min(MOST, Number(m.total) || 4));
       this.level = m.level === 'hard' || m.level === 'normal' ? m.level : 'easy';
       this.hostPlaying = m.playing === true;
+      this.locked = m.locked === true;
+      if (this.hostPlaying && m.place === 0 && this.place > 0) { this.place = this.match = 0; this.events.benched(); }
       this.events.change();
     }
-    if (m.t === 'start' && Number.isInteger(m.match) && Number.isInteger(m.seed) && Array.isArray(m.cast)) {
+    if (m.t === 'start' && Number.isInteger(m.match) && Number.isInteger(m.seed) && (m.seed as number) >= 0 && (m.seed as number) <= 0xffffffff && Array.isArray(m.cast)) {
       const cast = (m.cast as Record<string, unknown>[]).slice(0, MOST).map(readMember);
       const place = Number(m.place);
       if (!Number.isInteger(place) || place < 1 || place >= cast.length || (m.match === this.match && place === this.place)) return;
@@ -304,7 +334,11 @@ export class Room {
 
   private attach(c: DataConnection) {
     const id = String(c.metadata);
-    if (this.hosting && !/^[a-z0-9]{8}$/.test(id)) { c.close(); return; }
+    if (this.hosting) {
+      if (!/^[a-z0-9]{8}$/.test(id) || this.strangers >= MOST_STRANGERS) { c.close(); return; }
+      this.strangers++;
+      setTimeout(() => { this.strangers--; if (!this.people.get(id)?.links.includes(link)) c.close(); }, 10_000);
+    }
     const link: Link = {
       relayed: false, ready: false, heard: Date.now(),
       send: (bytes) => { if (link.ready) try { void c.send(bytes); } catch { link.ready = false; } },
@@ -399,9 +433,17 @@ export class Room {
   }
 }
 
+/** Counts what comes in on a connection. True when it is far more than the game would ever send. */
+function tooMany(link: Link): boolean {
+  const now = Date.now();
+  if (now - (link.since ?? 0) > 1000) { link.since = now; link.count = 0; }
+  link.count = (link.count ?? 0) + 1;
+  return link.count > MOST_A_SECOND;
+}
+
 function readMember(m: Record<string, unknown>): Member {
   const bot = m?.bot === true;
   // Bot names are longer than people may choose, and a place taken over by a bot keeps the person's name in it.
-  const name = bot ? [...String(m?.name ?? '')].slice(0, 26).join('') : cleanName(m?.name);
+  const name = cleanName(m?.name, bot ? 26 : 16);
   return { name: name || 'Guest', look: cleanLook(m?.look), bot };
 }

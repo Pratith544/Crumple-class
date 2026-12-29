@@ -6,52 +6,102 @@ import { WebSocketServer } from 'ws';
  * It knows nothing about the game: it passes messages between the host of a class and the guests, and keeps nothing.
  *
  * Between the host and the relay, every message starts with the 8-letter id of the guest it is from or for.
+ *
+ * Anyone on the internet can reach this, so nothing that arrives may stop it, and nobody may use it all up.
  */
 const CLASS = /^[A-Z]{5}$/;
 const ID = /^[a-z0-9]{8}$/;
 const MOST_GUESTS = 9;
 const MOST_CLASSES = 500;
 const HOST_MAY_BE_AWAY = 20_000; // a host that comes back in time finds everyone still here
-const MESSAGES_A_SECOND = 200; // from one guest
-const FROM_A_HOST = 1500; // a host writes to every guest
+/** What one connection may send in a second, and in one message. A host writes to every guest, so it gets more. */
+const GUEST = { messages: 200, bytes: 64 * 1024, longest: 2048 };
+const HOST = { messages: 1500, bytes: 4 * 1024 * 1024, longest: 64 * 1024 };
+/** For one internet address. A whole school or phone company can share one, so this is far above what a few friends need. */
+const FROM_ONE_ADDRESS = { open: 60, classes: 20, aMinute: 300 };
+/** A receiver this many bytes behind has stopped listening. */
+const TOO_FAR_BEHIND = 1024 * 1024;
 
-/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, guests: Map<string, import('ws').WebSocket>, away?: NodeJS.Timeout }>} */
+/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, address: string, guests: Map<string, import('ws').WebSocket>, away?: NodeJS.Timeout }>} */
 const classes = new Map();
+/** @type {Map<string, number>} */
+const connected = new Map();
+/** @type {Map<string, number>} */
+const recent = new Map();
+setInterval(() => recent.clear(), 60_000).unref();
 
 const server = http.createServer((_, answer) => { answer.writeHead(426, { 'content-type': 'text/plain' }); answer.end('This address is only for the game.'); });
-const sockets = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDeflate: false });
+const sockets = new WebSocketServer({ server, maxPayload: HOST.longest, perMessageDeflate: false });
 
 const open = (socket) => socket && socket.readyState === 1;
-
-function ownPage(request) {
-  const { origin, host } = request.headers;
-  if (!origin) return true;
-  try { return [host, request.headers['x-forwarded-host']].includes(new URL(origin).host); } catch { return false; }
+function send(socket, data) {
+  if (!open(socket)) return;
+  if (socket.bufferedAmount > TOO_FAR_BEHIND) { socket.terminate(); return; }
+  socket.send(data);
 }
 
+const onVercel = (request) => Boolean(process.env.VERCEL || request.headers['x-vercel-id']);
+function ownPage(request) {
+  const { headers } = request;
+  // Browsers always say which page they are on. Only a script would leave it out.
+  if (!headers.origin) return !onVercel(request);
+  try { return [headers.host, headers['x-forwarded-host']].includes(new URL(headers.origin).host); } catch { return false; }
+}
+/**
+ * Where someone is connecting from. Vercel sets these headers itself, so a visitor cannot make them up there.
+ * Empty if it is not known: then there is no limit, because otherwise everyone would count as one person.
+ */
+const addressOf = (request) => (onVercel(request) ? String(request.headers['x-real-ip'] ?? request.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : request.socket.remoteAddress ?? '');
+function questionOf(request) { try { return new URL(request.url ?? '/', 'http://relay').searchParams; } catch { return new URLSearchParams(); } }
+
+sockets.on('error', () => {});
 sockets.on('connection', (socket, request) => {
-  const asked = new URL(request.url ?? '/', 'http://relay').searchParams;
+  // This comes first: a connection that breaks with nobody listening for it would stop the whole relay.
+  socket.on('error', () => {});
+
+  const asked = questionOf(request);
   const code = asked.get('class') ?? '';
   const id = asked.get('id') ?? '';
+  const hosting = asked.get('role') === 'host';
   if (!ownPage(request) || !CLASS.test(code) || !ID.test(id)) { socket.close(4000, 'bad request'); return; }
 
-  let count = 0;
-  const clock = setInterval(() => { count = 0; }, 1000);
-  const most = asked.get('role') === 'host' ? FROM_A_HOST : MESSAGES_A_SECOND;
-  const tooMany = () => { if (++count <= most) return false; socket.close(4029, 'too many messages'); return true; };
-  socket.on('error', () => {});
-  socket.on('close', () => clearInterval(clock));
+  const address = addressOf(request);
+  const now = (connected.get(address) ?? 0) + 1;
+  const lately = (recent.get(address) ?? 0) + 1;
+  recent.set(address, lately);
+  if (address && (now > FROM_ONE_ADDRESS.open || lately > FROM_ONE_ADDRESS.aMinute)) { socket.close(4030, 'too many connections'); return; }
+  connected.set(address, now);
 
-  if (asked.get('role') === 'host') {
+  const most = hosting ? HOST : GUEST;
+  let [messages, bytes] = [0, 0];
+  const clock = setInterval(() => { messages = bytes = 0; }, 1000);
+  const tooMuch = (data) => {
+    bytes += data.length;
+    if (++messages <= most.messages && bytes <= most.bytes && data.length <= most.longest) return false;
+    socket.close(4029, 'too many messages');
+    return true;
+  };
+  socket.on('close', () => {
+    clearInterval(clock);
+    const left = (connected.get(address) ?? 1) - 1;
+    if (left > 0) connected.set(address, left); else connected.delete(address);
+  });
+
+  if (hosting) {
     let room = classes.get(code);
     if (room && room.hostId !== id) { socket.close(4009, 'taken'); return; }
     if (!room) {
-      if (classes.size >= MOST_CLASSES) { socket.close(4013, 'full'); return; }
-      room = { host: socket, hostId: id, guests: new Map() };
+      const own = [...classes.values()].filter((r) => r.address === address).length;
+      if (classes.size >= MOST_CLASSES || (address && own >= FROM_ONE_ADDRESS.classes)) { socket.close(4013, 'full'); return; }
+      room = { host: socket, hostId: id, address, guests: new Map() };
       classes.set(code, room);
-    } else { const old = room.host; room.host = socket; room.hostId = id; if (old !== socket) old.close(4010, 'replaced'); }
+    } else { const old = room.host; room.host = socket; if (old !== socket) old.close(4010, 'replaced'); }
     clearTimeout(room.away);
-    socket.on('message', (data) => { if (tooMany()) return; if (data.length === 1) socket.send(data); else if (data.length > 8) { const guest = room.guests.get(data.toString('latin1', 0, 8)); if (open(guest)) guest.send(data.subarray(8)); } });
+    socket.on('message', (data) => {
+      if (!open(socket) || tooMuch(data)) return;
+      if (data.length === 1) send(socket, data);
+      else if (data.length > 8) send(room.guests.get(data.toString('latin1', 0, 8)), data.subarray(8));
+    });
     socket.on('close', () => {
       if (room.host !== socket) return;
       room.away = setTimeout(() => {
@@ -69,7 +119,7 @@ sockets.on('connection', (socket, request) => {
   room.guests.get(id)?.close(4010, 'replaced');
   room.guests.set(id, socket);
   const from = Buffer.from(id, 'latin1');
-  socket.on('message', (data) => { if (!tooMany() && open(room.host)) room.host.send(Buffer.concat([from, data])); });
+  socket.on('message', (data) => { if (open(socket) && !tooMuch(data)) send(room.host, Buffer.concat([from, data])); });
   socket.on('close', () => { if (room.guests.get(id) === socket) room.guests.delete(id); });
 });
 

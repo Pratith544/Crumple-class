@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Room, type RoomEvents } from '../net/room';
 
-const quiet: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {} };
+const quiet: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {}, benched() {} };
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Opens a class and joins it from the same page, using one route only. Returns the delay in milliseconds, or null. */

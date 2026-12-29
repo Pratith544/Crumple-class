@@ -12,7 +12,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- What people see until the game has started. If it never does, this says what to do. It works without any script. -->
+      <style>.starting { font: 18px/1.5 sans-serif; color: #2b2d42; max-width: 460px; margin: 30vh auto 0; padding: 0 24px; } .starting p + p { animation: late 0s 7s forwards; visibility: hidden; } @keyframes late { to { visibility: visible; } }</style>
+      <div class="starting">
+        <p><b>Crumple Class</b><br />Opening the classroom…</p>
+        <p>Still nothing? Your browser may be too old. Update it, or open this page in the newest Chrome, Edge, Firefox or Safari.</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

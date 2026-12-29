@@ -133,7 +133,7 @@ export function App() {
 
   const lastButton = last && canGoOnline && !hasInvite() && <button className="back" onClick={goBack}>Go back to class {last.code}</button>;
 
-  if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.</p></main>;
+  if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics.</p><ol><li>In Chrome or Edge, open Settings, then System, and turn on graphics acceleration.</li><li>Close the browser completely and open it again.</li><li>Still not working? Try another browser, or update your laptop’s graphics driver.</li></ol></main>;
 
   return (
     <main className={touch ? `${phase} fingers` : phase}>

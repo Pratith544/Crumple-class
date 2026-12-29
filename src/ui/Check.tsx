@@ -17,17 +17,22 @@ async function attempt(route: 'relay' | 'direct'): Promise<number | null> {
   } finally { guest?.leave(); host.leave(); }
 }
 
+/** Can this browser draw the classroom at all? */
+function draws(): boolean { try { return document.createElement('canvas').getContext('webgl2') !== null; } catch { return false; } }
+
 /** For when a friend cannot get in: open the game's address with ?check at the end. */
 export function Check() {
   const [relay, setRelay] = useState<number | null | undefined>();
   const [direct, setDirect] = useState<number | null | undefined>();
   useEffect(() => { void attempt('relay').then(setRelay); void attempt('direct').then(setDirect); }, []);
   const say = (n: number | null | undefined) => (n === undefined ? 'Checking…' : n === null ? 'Not working' : `Working, ${n} ms`);
+  const [graphics] = useState(draws);
   const done = relay !== undefined && direct !== undefined;
   return (
     <main className="failed">
       <h1>Connection check</h1>
       <dl className="keys">
+        <div><dt>3D graphics</dt><dd>{graphics ? 'Working' : 'Not working: turn on graphics acceleration in the browser’s settings'}</dd></div>
         <div><dt>Through our server</dt><dd>{say(relay)}</dd></div>
         <div><dt>Directly</dt><dd>{say(direct)}</dd></div>
       </dl>

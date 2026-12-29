@@ -31,6 +31,11 @@ export const capture = (w: World): Moment => ({
 });
 
 /** Draws the classroom. It reads the world and never changes it. */
+/** Some laptops refuse the best picture, but can still draw a simpler one. */
+function startGraphics(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+  try { return new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' }); }
+}
+
 export class View {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -70,7 +75,7 @@ export class View {
   private time = 0;
 
   constructor(private canvas: HTMLCanvasElement, private calm: boolean) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = startGraphics(canvas);
     this.renderer.shadowMap.enabled = true;
     this.renderer.autoClear = false;
     this.scene.background = new THREE.Color('#a9dcf5');

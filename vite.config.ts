@@ -29,4 +29,5 @@ function onlyOurScript(): Plugin {
 }
 
 // Everything ends up in one dist/index.html, so the game runs by opening a single file.
-export default defineConfig({ plugins: [react(), viteSingleFile(), onlyOurScript()], server: { proxy }, preview: { proxy } });
+// Laptops often have a browser that is a few years old, so new ways of writing JavaScript are turned into older ones.
+export default defineConfig({ build: { target: ['chrome87', 'edge88', 'firefox78', 'safari15'] }, plugins: [react(), viteSingleFile(), onlyOurScript()], server: { proxy }, preview: { proxy } });

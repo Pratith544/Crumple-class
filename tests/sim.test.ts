@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Bot, type BotLevel } from '../src/game/bot';
+import { Timeline } from '../src/game/timeline';
 import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
 import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
@@ -267,6 +268,27 @@ describe('smoke', () => {
     const w = smoky();
     for (let i = 0; i < 40; i++) step(w, []);
     expect(step(w, [{ ...IDLE, buttons: Button.ruler }]).some((e) => e.type === 'swing')).toBe(true);
+  });
+});
+
+describe('timeline', () => {
+  it('reaches any moment exactly, whichever way you jump', () => {
+    const { replay } = playMatch(21, ['normal', 'easy', 'hard', 'normal']);
+    const line = new Timeline(replay);
+    expect(line.verdict).toEqual({ exact: true });
+    const straight = createWorld(replay.seed, replay.players);
+    const real = new Map<number, number>();
+    while (!straight.over) { real.set(straight.tick, fingerprint(straight)); step(straight, inputsAt(replay, straight.tick)); }
+    for (const tick of [line.length - 1, 0, 299, 300, 301, 2000, 17, 1999]) expect(fingerprint(line.at(tick))).toBe(real.get(tick));
+    expect(fingerprint(line.at(1e9))).toBe(fingerprint(straight));
+    line.at(300).players[0].hp = 1; // a copy: changing it must not change the timeline
+    expect(fingerprint(line.at(300))).toBe(real.get(300));
+    const outs = line.marks.filter((m) => m.type === 'out');
+    expect(outs.length).toBeGreaterThan(0);
+    for (const m of outs) {
+      expect(line.at(m.tick - 1).players[m.who].out).toBeLessThanOrEqual(1); // still standing, or just coming back
+      expect(line.at(m.tick).players[m.who].out).toBeGreaterThanOrEqual(RULES.outTicks - 1);
+    }
   });
 });
 

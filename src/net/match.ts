@@ -3,7 +3,7 @@ import type { Member } from '../game/cast';
 import { M } from '../sim/maths';
 import { inputsAt, Recorder } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, createWorld, IDLE, RULES, type Input, type World } from '../sim/world';
+import { Button, cloneWorld, createWorld, IDLE, RULES, type Input, type World } from '../sim/world';
 
 /*
  * How online play works
@@ -15,10 +15,6 @@ import { Button, createWorld, IDLE, RULES, type Input, type World } from '../sim
  * from what the host has sent, and a guess that runs slightly ahead using the guest's own presses. When news comes,
  * the guess is rebuilt from the agreed world.
  */
-
-export function cloneWorld(w: World): World {
-  return { ...w, players: w.players.map((p) => ({ ...p, ammo: [...p.ammo], reload: [...p.reload] })), flying: w.flying.map((f) => ({ ...f })), clouds: w.clouds.map((c) => ({ ...c })) };
-}
 
 /** `early` is false for someone who came in during the match, until their first presses arrive. */
 interface Remote { waiting: Map<number, Input>; held: Input; newest: number; heard: number; early: boolean }

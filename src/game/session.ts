@@ -3,7 +3,7 @@ import { Room, type Me, type RoomView } from '../net/room';
 import { LONGEST, packSteps } from '../net/wire';
 import { M, metres } from '../sim/maths';
 import { clear, ROOMS } from '../sim/room';
-import { inputsAt, lengthOf, verify, type Recorder, type Replay, type Verdict } from '../sim/replay';
+import { inputsAt, type Recorder, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
 import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
@@ -13,7 +13,11 @@ import { castFor, type Member } from './cast';
 import { scenesOf } from './fates';
 import { Controls } from './input';
 import { Sound } from './sound';
+import { Timeline, type Mark } from './timeline';
 import { shouldTopUp } from './topup';
+
+/** A finished match, ready to be watched. */
+export interface Match { timeline: Timeline; cast: Member[]; mine: number; verdict: Verdict }
 
 export type Phase = 'menu' | 'play' | 'over' | 'replay';
 /** A line in the message feed: someone crumpled someone, or earned a reward for a streak. */
@@ -83,8 +87,8 @@ export class Session {
   private host: HostMatch | null = null;
   private guest: GuestMatch | null = null;
   private room: Room | null = null;
-  private replay: Replay | null = null;
-  private verdict: Verdict | null = null;
+  /** The finished match on the results page, or in the replay. */
+  private match: Match | null = null;
   private mine = 0;
   private eyes = -1;
   private paused = false;
@@ -181,7 +185,7 @@ export class Session {
   start(level: BotLevel, me: Me) { this.play(freshSeed(), castFor([me], 4), 0, level); }
 
   private play(seed: number, cast: Member[], mine: number, level: BotLevel | null) {
-    this.replay = this.verdict = null;
+    this.match = null;
     this.mine = mine;
     this.redCross = level === 'easy' && this.room === null;
     this.sentUpTo = 0;
@@ -288,21 +292,39 @@ export class Session {
 
   // ---------------------------------------------------------------- Replay
 
-  watch() {
-    if (!this.replay) return;
+  /** Plays the finished match again, from the start or from any other moment. */
+  watch(from = 0) {
+    if (!this.match) return;
+    const { timeline, cast, mine } = this.match;
     this.controls.stop();
-    this.begin(this.replay.seed, this.cast, 'replay', this.mine);
+    this.begin(timeline.replay.seed, cast, 'replay', mine, timeline.at(from));
   }
+
+  /** Jumps to a moment of the replay, 0 being the start and 1 the end, and waits there. */
+  seek(part: number) {
+    if (this.phase !== 'replay' || !this.match) return;
+    this.world = this.match.timeline.at(part * this.match.timeline.length);
+    this.before = capture(this.world);
+    this.view.clear();
+    Object.assign(this, { paused: true, owed: 0, overFor: 0, notes: [], lastOut: null, inARow: 0, taken: 0, inked: 0 });
+  }
+
+  /** What to mark on the line of the replay for someone. */
+  marks(who: number): Mark[] { return this.match?.timeline.marks.filter((m) => m.who === who || m.by === who) ?? []; }
+  get length() { return this.match?.timeline.length ?? 1; }
 
   look(eyes: number) { this.eyes = eyes; }
   setSpeed(speed: number) { this.speed = speed; }
 
-  leaveReplay() {
-    if (!this.replay) return;
-    while (!this.world.over && this.world.tick < lengthOf(this.replay)) step(this.world, inputsAt(this.replay, this.world.tick));
-    this.before = capture(this.world);
-    this.view.clear();
-    Object.assign(this, { phase: 'over', eyes: this.mine, paused: false, speed: 1 });
+  leaveReplay() { if (this.match) this.show(this.match); }
+
+  /** The results page of a finished match. */
+  private show(match: Match) {
+    this.match = match;
+    this.mine = match.mine;
+    this.controls.stop();
+    this.begin(match.timeline.replay.seed, match.cast, 'over', match.mine, match.timeline.at(match.timeline.length));
+    this.after = Infinity;
   }
 
   pause(paused: boolean) {
@@ -380,7 +402,7 @@ export class Session {
   private advance() {
     const w = this.world;
     const ended = this.guest && this.phase === 'play' ? this.guest.agreed.over : w.over;
-    if (ended || (this.phase === 'replay' && w.tick >= lengthOf(this.replay!))) {
+    if (ended || (this.phase === 'replay' && w.tick >= this.length)) {
       this.before = capture(w);
       this.overFor++;
       if (this.phase === 'menu' && this.overFor > 200) this.menu();
@@ -389,7 +411,7 @@ export class Session {
     }
     if (this.phase === 'play') { this.advancePlay(); return; }
     this.before = capture(w);
-    const inputs = this.phase === 'replay' ? inputsAt(this.replay!, w.tick) : this.bots.map((b) => b.think(w));
+    const inputs = this.phase === 'replay' ? inputsAt(this.match!.timeline.replay, w.tick) : this.bots.map((b) => b.think(w));
     this.happened(step(w, inputs), w);
   }
 
@@ -494,8 +516,9 @@ export class Session {
 
   private finish() {
     const recorder: Recorder = (this.host ?? this.guest)!.recorder;
-    this.replay = recorder.replay;
-    this.verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : verify(this.replay);
+    const timeline = new Timeline(recorder.replay);
+    const verdict: Verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : timeline.verdict;
+    this.match = { timeline, cast: this.cast, mine: this.mine, verdict };
     if (this.guest) { this.world = this.guest.agreed; this.before = capture(this.world); }
     this.phase = 'over';
     this.after = 0;
@@ -519,10 +542,10 @@ export class Session {
         reload: p.reload.map((left, i) => (left ? Math.ceil((1 - left / Math.max(1, SUPPLIES[i].reload)) * 24) / 24 : 0)),
       } : null,
       reward: kindOf(w, REWARD), cheer: this.cheer, lostStreak: this.lostStreak, hurtFrom: this.hurtFrom, near: this.nearby(w), onTarget: this.redCross && this.phase === 'play' && p?.out === 0 && pointing(w, this.eyes, this.controls.yaw, this.controls.pitch), notes: this.notes, taken: this.taken, inked: this.inked, lastOut: this.lastOut,
-      scene: this.scene, winner: w.winner, verdict: this.verdict, ended: guest ? guest.agreed.over : w.over,
+      scene: this.scene, winner: w.winner, verdict: this.match?.verdict ?? null, ended: guest ? guest.agreed.over : w.over,
       loose: this.phase === 'play' && !this.paused && !this.controls.touch && !this.controls.locked,
       waiting: guest?.waiting ?? false,
-      progress: this.phase === 'replay' ? Math.round((w.tick / lengthOf(this.replay!)) * 500) / 500 : 0,
+      progress: this.phase === 'replay' ? Math.round((w.tick / this.length) * 1000) / 1000 : 0,
     };
     const text = JSON.stringify(status);
     if (text === this.sent) return;

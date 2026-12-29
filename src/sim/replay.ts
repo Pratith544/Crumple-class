@@ -1,4 +1,4 @@
-import { step } from './step';
+import { step, type GameEvent } from './step';
 import { createWorld, fingerprint, TICKS, type Input, type World } from './world';
 
 /** Raise this whenever a rule, a supply or the room changes, because old replays would play out differently. */
@@ -37,15 +37,20 @@ export function inputsAt(r: Replay, tick: number): Input[] {
 
 export type Verdict = { exact: true } | { exact: false; tick: number; reason: string };
 
-/** Plays the match again from its inputs alone and compares it with the original, second by second. */
-export function verify(replay: Replay): Verdict {
+/**
+ * Plays the match again from its inputs alone and compares it with the original, second by second.
+ * `each` is called after every step, for anyone who wants to look at the match on the way.
+ */
+export function verify(replay: Replay, each?: (w: World, events: GameEvent[]) => void): Verdict {
   if (replay.version !== RULES_VERSION) return { exact: false, tick: 0, reason: 'The replay was made with different rules.' };
   const w = createWorld(replay.seed, replay.players);
   let check = 0;
-  for (let tick = 0; tick < lengthOf(replay); tick++) {
-    step(w, inputsAt(replay, tick));
+  let wrong: Verdict | null = null;
+  for (let tick = 0; tick < lengthOf(replay) && !(wrong && !each); tick++) {
+    const events = step(w, inputsAt(replay, tick));
+    each?.(w, events);
     if (w.tick % TICKS !== 0 && !w.over) continue;
-    if (fingerprint(w) !== replay.checks[check++]) return { exact: false, tick: w.tick, reason: 'The replay played out differently.' };
+    if (fingerprint(w) !== replay.checks[check++]) wrong ??= { exact: false, tick: w.tick, reason: 'The replay played out differently.' };
   }
-  return check === replay.checks.length ? { exact: true } : { exact: false, tick: w.tick, reason: 'The replay is incomplete.' };
+  return wrong ?? (check === replay.checks.length ? { exact: true } : { exact: false, tick: w.tick, reason: 'The replay is incomplete.' });
 }

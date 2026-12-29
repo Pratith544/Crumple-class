@@ -170,6 +170,11 @@ export const cloudAround = (w: World, who: number) => {
   return w.clouds.find((c) => c.owner !== who && (c.x - p.x) * (c.x - p.x) + (c.y - p.y) * (c.y - p.y) < reachOf(w, c) * reachOf(w, c));
 };
 
+/** A copy that shares nothing with the original, so changing one never changes the other. */
+export function cloneWorld(w: World): World {
+  return { ...w, players: w.players.map((p) => ({ ...p, ammo: [...p.ammo], reload: [...p.reload] })), flying: w.flying.map((f) => ({ ...f })), clouds: w.clouds.map((c) => ({ ...c })) };
+}
+
 /** One number that stands for the whole world. If two worlds differ, their numbers almost certainly do too. */
 export function fingerprint(w: World): number {
   let h = 0x811c9dc5;

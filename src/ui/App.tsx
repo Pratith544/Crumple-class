@@ -9,6 +9,7 @@ import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby, People } from './Class';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
+import { Line } from './Line';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
 import { Touch } from './Touch';
 import { Who } from './Who';
@@ -172,7 +173,7 @@ export function App() {
         <div className="player" role="group" aria-label="Replay controls">
           {status.ended ? <button className="main" onClick={watch}>Watch again</button>
             : <button className="main" onClick={() => session.current?.pause(!paused)}>{paused ? 'Play' : 'Pause'}</button>}
-          <div className="track" role="progressbar" aria-label="Replay progress" aria-valuenow={Math.round(status.progress * 100)}><i style={{ width: `${status.progress * 100}%` }} /></div>
+          <Line session={session.current!} status={status} />
           <label>See through <select value={status.eyes} onChange={(e) => session.current?.look(Number(e.target.value))}>
             {cast.map((c, i) => <option key={i} value={i}>{c.name}</option>)}<option value={-1}>The whole room</option>
           </select></label>

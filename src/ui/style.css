@@ -58,7 +58,8 @@ time { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); fo
 .stamp { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); font-size: 15px; background: var(--red); color: #fff; border-radius: 4px; padding: 0 10px; }
 .player { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; background: var(--paper); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 24px -8px #20304a90; }
 main.replay .health, main.replay .supplies, main.replay .reload { bottom: 98px; }
-.track { flex: 1 1 140px; height: 12px; background: #d9e7ef; border-radius: 6px; overflow: hidden; } .track i { display: block; height: 100%; background: #2c5a49; }
+.line { position: relative; flex: 1 1 100%; order: -1; padding-top: 16px; } .line input { display: block; width: 100%; height: 24px; margin: 0; accent-color: var(--ink); touch-action: none; }
+.points { position: absolute; left: 8px; right: 8px; top: 0; height: 16px; pointer-events: none; } .points svg { position: absolute; top: 0; width: 15px; height: 15px; margin-left: -7.5px; } .points .lost { fill: none; stroke: #b3271a; stroke-width: 3.2; stroke-linecap: round; } .points .got { fill: #ffc933; stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
 
 @media (max-width: 820px) {
   h1 { font-size: 44px; } h2 { font-size: 38px; }
@@ -189,3 +190,5 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
 }
 .fingers .notes .who:first-child:has(+ .using + .who) { flex: none; }
 .people li > button { flex: none; min-height: 0; padding: 3px 10px; font-size: 13px; } .people li > span { white-space: nowrap; font-size: 13px; }
+/* In a replay, the panel with the line takes the bottom of the screen. */
+main.replay:not(.fingers) .health, main.replay:not(.fingers) .supplies { bottom: 134px; } main.replay.fingers .supplies, main.replay.fingers .health { display: none; }

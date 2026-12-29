@@ -44,7 +44,9 @@ export class HostMatch {
     r.early = true;
     inputs.forEach((input, i) => {
       const tick = from + i;
-      if (tick >= this.world.tick && tick < this.world.tick + 240) r.waiting.set(tick, input);
+      // Far ahead of the match: a late message from the match before this one. Counting it would make this guest's game run slow.
+      if (tick >= this.world.tick + 240) return;
+      if (tick >= this.world.tick) r.waiting.set(tick, input);
       r.newest = Math.max(r.newest, tick);
     });
   }

@@ -512,9 +512,11 @@ export class Session {
       const events = this.guest.advance(presses);
       if (this.guest.world.tick > at) {
         this.before = capture(this.guest.previous);
+        // The game has jumped ahead to catch up, so what was waiting belongs to an earlier step
+        if (this.unsent.inputs.length > 0 && this.unsent.from + this.unsent.inputs.length !== at) this.sendUnsent();
         if (this.unsent.inputs.length === 0) this.unsent.from = at;
         this.unsent.inputs.push(presses);
-        if (this.unsent.inputs.length >= (this.cast.length > 6 ? 2 : 1)) { this.room?.sendPresses(this.unsent.from, this.unsent.inputs); this.unsent = { from: 0, inputs: [] }; }
+        if (this.unsent.inputs.length >= (this.cast.length > 6 ? 2 : 1)) this.sendUnsent();
       }
       this.happened(events, this.guest.world);
       return;
@@ -527,6 +529,11 @@ export class Session {
       if (w.tick % TICKS === 0) this.room.sendCheck(checks.length - 1, fingerprint(w));
     }
     this.happened(events, w);
+  }
+
+  private sendUnsent() {
+    this.room?.sendPresses(this.unsent.from, this.unsent.inputs);
+    this.unsent = { from: 0, inputs: [] };
   }
 
   /** Sounds, effects and messages for things that happened in the match. */

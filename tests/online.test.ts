@@ -215,6 +215,16 @@ describe('coming into a match that is on', () => {
   }, 30_000);
 });
 
+describe('the host', () => {
+  it('is not confused by a late message from the match before', () => {
+    const host = new HostMatch(5, castFor([{ name: 'A', look: 0 }, { name: 'B', look: 1 }], 4), 'normal');
+    const still: Input = { buttons: 0, yaw: 0, pitch: 0, slot: 0 };
+    host.take(1, 6000, [still]);
+    for (let i = 0; i < 300; i++) { host.take(1, i + 2, [still]); host.advance(still); }
+    expect(host.margin(1)).toBeLessThan(5);
+  });
+});
+
 describe('names', () => {
   it('are different for everyone, and short', () => {
     for (let i = 0; i < 200; i++) {
@@ -308,6 +318,22 @@ describe('a class through the relay', () => {
     expect([host.view().total, host.view().bots]).toEqual([2, 0]);
     expect(castFor(host.players, host.total).every((c) => !c.bot)).toBe(true);
     host.leave(); again.leave();
+  }, 20_000);
+
+  it('shows two people with the same long name, and their ghosts, as different people everywhere', async () => {
+    const name = 'Abcdefghijklmnop';
+    const host = new Room(true, '', { name, look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    let seen: string[] = []; let ghost = '';
+    const guest = new Room(false, host.code, { name, look: 1 }, { ...nothing, start: (_m, _s, cast) => { seen = cast.map((c) => c.name); }, renamed: (_p, m) => { ghost = m.name; } }, 'relay', address);
+    await until(() => host.view().people.length === 2, 'the guest');
+    host.begin(3, castFor(host.players, 2));
+    await until(() => seen.length === 2, 'the start');
+    expect(seen).toEqual([name, `${name} 2`]);
+    host.rename(1, { name: `${name} 2’s ghost`, look: 1, bot: true });
+    await until(() => ghost !== '', 'the ghost');
+    expect(ghost).toBe(`${name} 2’s ghost`);
+    host.leave(); guest.leave();
   }, 20_000);
 
   it('gives someone who comes in during a match the place of a bot', async () => {

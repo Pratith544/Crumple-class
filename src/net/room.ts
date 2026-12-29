@@ -443,7 +443,7 @@ function tooMany(link: Link): boolean {
 
 function readMember(m: Record<string, unknown>): Member {
   const bot = m?.bot === true;
-  // Bot names are longer than people may choose, and a place taken over by a bot keeps the person's name in it.
-  const name = cleanName(m?.name, bot ? 26 : 16);
+  // People may choose 16 letters, and get a number behind it if someone has the same name. A place taken over by a bot keeps the person's name in it.
+  const name = cleanName(m?.name, bot ? 28 : 19);
   return { name: name || 'Guest', look: cleanLook(m?.look), bot };
 }

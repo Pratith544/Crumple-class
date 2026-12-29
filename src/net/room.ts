@@ -25,6 +25,14 @@ export interface RoomView {
   level: BotLevel;
   /** A match is on. */
   playing: boolean;
+  /** Guest: nothing has come from the host for a few seconds. */
+  away: boolean;
+  /** Guest: the host has been gone so long that someone else may carry on with the class. */
+  alone: boolean;
+  /** The class ended because someone decided so. Trying again would not help. */
+  final: boolean;
+  /** Something about the class that its people should know, such as a new host. */
+  news: string;
 }
 
 /** What the game does when something happens in the class. */
@@ -44,7 +52,14 @@ export interface RoomEvents {
   renamed(place: number, member: Member): void;
   /** Guest: the host has given this guest's place to someone else, so wait for the next match. */
   benched(): void;
+  /** Guest: the host has left, and you are next, so the class is yours now. */
+  inherit(news: string): void;
+  /** Host: while you were away, someone else carried on with this class. */
+  moved(): void;
 }
+
+/** For going back into a class, or taking one over. */
+export interface Before { id?: string; bots?: number; level?: BotLevel; news?: string }
 
 /** One way to reach one other computer. A person can have two at once: directly, and through the relay. */
 interface Link { /** Messages since `since`, and when it last introduced itself. */ count?: number; since?: number; hello?: number; relayed: boolean; ready: boolean; heard: number; send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
@@ -53,12 +68,21 @@ interface Person { id: string; name: string; look: number; links: Link[]; place:
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const PREFIX = 'crumple-class-1-';
+/** Host: after this long without a sign of life, a bot takes someone's place. They can always come back in. */
 const GONE_AFTER = 12_000;
+/** Guest: a host can be away for a while, to answer a call or send the invite. Keep trying this long. */
+const GIVE_UP_AFTER = 5 * 60_000;
+/** Guest: after this long, someone else may carry on as the host. */
+const CARRY_ON_AFTER = 20_000;
 const STALE_AFTER = 4_000;
 /** An open connection that has gone this quiet is broken, even if the browser has not noticed. Phones do this after a sleep. */
 const DEAD_AFTER = 6_000;
 /** The most messages a second to listen to from one connection. The game itself sends about 65. */
 const MOST_A_SECOND = 250;
+/** The website's server cuts every connection after five minutes. Between two matches is a better moment for a new one. */
+const OLD_AFTER = 100_000;
+/** The website runs on several computers. A host can be on this many of them at once, so that guests find it on any. */
+const MOST_LINES = 4;
 /** Direct connections that have not said who they are. */
 const MOST_STRANGERS = 20;
 
@@ -94,8 +118,12 @@ export class Room {
   private toldTotal = 4;
   /** The number of the match being played, or 0. */
   match = 0;
-  private matches = 0;
-  private id = random(8, 'abcdefghijklmnopqrstuvwxyz0123456789');
+  /** Starts anywhere, so that a match of a new host is never taken for one of the host before. */
+  private matches = Math.floor(Math.random() * 1e6);
+  private id: string;
+  final = false;
+  private news = '';
+  private newsUntil = Date.now() + 30_000;
   private people = new Map<string, Person>();
   /** Guest: what the host last said about everyone. */
   private told: RoomView['people'] = [];
@@ -106,9 +134,15 @@ export class Room {
   private place = 0;
   locked = false;
   private removed = new Set<string>();
+  /** Host: everyone who has been in this class. A locked door stays open for them. */
+  private members = new Set<string>();
+  /** Host: every open connection to the relay, and when it last showed a sign of life. */
+  private lines = new Map<WebSocket, { heard: number; born: number }>();
+  private readonly given: boolean;
+  /** How often in a row the relay did not know this class. */
+  private refused = 0;
+  private socketBorn = 0;
   private strangers = 0;
-  /** Host: when the relay last showed any sign of life. */
-  private relayHeard = 0;
   private socketTried = 0;
   private directTried = 0;
   private nobody = 0;
@@ -116,8 +150,13 @@ export class Room {
   private pulsed = Date.now();
   private clock: ReturnType<typeof setInterval>;
 
-  constructor(readonly hosting: boolean, code: string, private me: Me, private events: RoomEvents, private routes: 'both' | 'relay' | 'direct' = 'both', private relay = relayAddress()) {
-    this.code = hosting ? random(5, LETTERS) : code;
+  constructor(readonly hosting: boolean, code: string, private me: Me, private events: RoomEvents, private routes: 'both' | 'relay' | 'direct' = 'both', private relay = relayAddress(), before: Before = {}) {
+    this.id = before.id ?? random(8, 'abcdefghijklmnopqrstuvwxyz0123456789');
+    this.given = hosting && code !== '';
+    this.code = hosting && !code ? random(5, LETTERS) : code;
+    this.level = before.level ?? this.level;
+    this.bots = before.bots ?? this.bots;
+    this.news = before.news ?? '';
     this.state = 'joining';
     void this.meet();
     this.connectRelay();
@@ -131,24 +170,29 @@ export class Room {
     const people = this.hosting
       ? [mine, ...[...this.people.values()].map((p) => ({ name: p.name, look: p.look, you: false, host: false, ping: p.ping, relayed: this.best(p)?.relayed ?? false }))]
       : this.told;
-    return { code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), locked: this.locked, slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
+    const silent = !this.hosting && this.state === 'open' ? Date.now() - this.host.heard : 0;
+    return { away: silent > STALE_AFTER, alone: silent > CARRY_ON_AFTER, final: this.final, news: Date.now() < this.newsUntil ? this.news : '', code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), locked: this.locked, slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
   }
 
-  leave() {
-    if (this.hosting) for (const p of this.people.values()) this.say(p, { t: 'bye' });
-    else this.say(this.host, { t: 'bye' });
+  /** Quietly means without a goodbye: when someone else has this class now, the others should stay in it. */
+  leave(quietly = false) {
+    // By every way there is, because this is the last thing they hear
+    const bye = packTalk({ t: 'bye' });
+    if (!quietly && this.state !== 'closed') for (const p of this.hosting ? this.people.values() : [this.host]) p.links.forEach((l) => { if (l.ready) l.send(bye); });
     // Give the goodbye a moment to get out.
     clearInterval(this.clock);
     this.state = 'closed';
-    const { peer, socket } = this;
-    setTimeout(() => { peer?.destroy(); socket?.close(); }, 250);
+    const { peer, socket, lines } = this;
+    // 4100 tells the relay that this class needs a new host
+    setTimeout(() => { peer?.destroy(); if (this.hosting) for (const line of lines.keys()) line.close(quietly ? 1000 : 4100); else socket?.close(); }, 250);
   }
 
   /** The page is being closed or reloaded: say goodbye now, so nobody has to wait for a person who is gone. */
   away() { this.close('You left the page, so you left the class too.'); }
 
-  private close(problem: string) {
+  private close(problem: string, final = false) {
     if (this.state === 'closed') return;
+    this.final = final;
     this.problem = problem;
     this.leave();
     this.events.change();
@@ -180,7 +224,10 @@ export class Room {
     this.tellAll();
   }
 
-  finish() { this.match = 0; this.tellAll(); }
+  finish() { this.match = 0; this.tellAll(); this.renew(); }
+
+  /** A fresh connection to the relay lasts for the whole next match. */
+  private renew() { if (Date.now() - this.socketBorn > OLD_AFTER) this.connectRelay(); }
 
   /** Someone without a place in a match that is on: give them one that a bot has, if there is any. */
   private seat(p: Person) {
@@ -232,14 +279,19 @@ export class Room {
     const no = (why: string) => { link.send(packTalk({ t: 'no', why })); };
     if (m.wire !== WIRE || m.rules !== RULES_VERSION) { no('Your game and the host’s are different versions. Reload the page on both.'); return; }
     if (this.removed.has(id)) { no('The host took you out of this class.'); return; }
+    const name = cleanName(m.name) || 'Guest';
+    const look = cleanLook(m.look);
+    // Someone who came back in another tab, before anyone noticed that they were gone
+    if (!this.people.has(id)) for (const p of [...this.people.values()]) if (p.name === name && p.look === look && Date.now() - p.heard > 3000) { this.members.add(id); this.drop(p); }
     const known = this.people.get(id);
     if (known && link.hello && Date.now() - link.hello < 500) return;
     link.hello = Date.now();
-    if (!known && this.locked) { no('This class is locked. Ask the host to unlock it.'); return; }
+    if (!known && this.locked && !this.members.has(id)) { no('This class is locked. Ask the host to unlock it.'); return; }
     if (!known && this.people.size + 1 >= MOST) { no(`This class is full. ${MOST} people can play together.`); return; }
     const person = known ?? { id, name: '', look: 0, links: [], place: 0, ping: 0, heard: Date.now() };
-    person.name = cleanName(m.name) || 'Guest';
-    person.look = cleanLook(m.look);
+    person.name = name;
+    person.look = look;
+    this.members.add(id);
     person.links = [...person.links.filter((l) => l !== link && l.relayed !== link.relayed), link];
     this.people.set(id, person);
     this.bots = Math.min(this.bots, MOST - 1 - this.people.size);
@@ -270,15 +322,16 @@ export class Room {
     if (!m) return;
     if (m.t === 'ping') link.send(packTalk({ t: 'pong', at: m.at }));
     if (m.t === 'who') this.hello(link);
-    if (m.t === 'no') this.close(typeof m.why === 'string' ? cleanName(m.why, 200) : 'You could not join this class.');
-    if (m.t === 'bye') this.close('The host closed the class.');
+    if (m.t === 'no') this.close(typeof m.why === 'string' ? cleanName(m.why, 200) : 'You could not join this class.', true);
+    if (m.t === 'bye' && this.state === 'open') { this.hostLeft(); return; }
     if (m.t === 'class' && Array.isArray(m.people)) {
       this.state = 'open';
-      this.told = m.people.slice(0, MOST).map((p: Record<string, unknown>) => ({
+        this.told = m.people.slice(0, MOST).map((p: Record<string, unknown>) => ({
         name: cleanName(p?.name) || 'Guest', look: cleanLook(p?.look), you: p?.you === true, host: p?.host === true, ping: Number(p?.ping) || 0, relayed: p?.relayed === true,
       }));
       this.toldTotal = Math.max(1, Math.min(MOST, Number(m.total) || 4));
       this.level = m.level === 'hard' || m.level === 'normal' ? m.level : 'easy';
+      if (this.hostPlaying && m.playing !== true) this.renew();
       this.hostPlaying = m.playing === true;
       this.locked = m.locked === true;
       if (this.hostPlaying && m.place === 0 && this.place > 0) { this.place = this.match = 0; this.events.benched(); }
@@ -291,12 +344,29 @@ export class Room {
       this.match = m.match as number;
       this.place = place;
       this.hostPlaying = true;
+      this.state = 'open'; // the list of people comes right after this
       this.events.start(this.match, m.seed as number, cast, place);
       this.events.change();
     }
     if (m.t === 'check') this.events.check(Number(m.index), Number(m.value));
     if (m.t === 'renamed' && Number.isInteger(m.place)) this.events.renamed(m.place as number, readMember(m.member as Record<string, unknown>));
   }
+  /** The host has left, but the others are still here. The first of them carries on, and the rest go to them. */
+  private hostLeft() {
+    const old = this.told.find((p) => p.host)?.name ?? 'The host';
+    const next = this.told.find((p) => !p.host);
+    if (!next || next.you) { this.events.inherit(`${old} left, so this is your class now.`); return; }
+    this.news = `${old} left. ${next.name} is the new host.`;
+    this.newsUntil = Date.now() + 30_000;
+    this.host.links.forEach((l) => { if (!l.relayed) l.close(); });
+    this.host.links = this.host.links.filter((l) => l.relayed);
+    this.host.heard = this.born = Date.now();
+    this.state = 'joining';
+    this.hostPlaying = false;
+    this.nobody = this.match = this.place = 0;
+    this.events.change();
+  }
+
   /** Guest: the class is in a match, even if this guest came too late for it. */
   hostPlaying = false;
 
@@ -360,7 +430,7 @@ export class Room {
   private connectRelay() {
     if (!this.relay || this.routes === 'direct' || this.state === 'closed') return;
     this.socketTried = Date.now();
-    // The old connection stays until the new one works.
+    // The old connection stays until the new one works. A host keeps it even then, in case it is on another computer.
     const old = this.socket;
     const replace = () => { if (old && old.readyState <= 1) old.close(); };
     let socket: WebSocket;
@@ -368,12 +438,21 @@ export class Room {
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
     if (this.hosting) {
+      const line = { heard: Date.now(), born: Date.now() };
       const links = new Map<string, Link>();
       const latin = new TextDecoder('latin1');
-      socket.onopen = () => { this.relayHeard = Date.now(); replace(); if (this.state === 'joining') { this.state = 'open'; this.events.change(); } };
+      socket.onopen = () => {
+        if (this.state === 'closed') { socket.close(); return; }
+        line.heard = line.born = this.socketBorn = Date.now();
+        this.lines.set(socket, line);
+        if (this.lines.size > MOST_LINES) [...this.lines.keys()][0].close();
+        socket.send(new Uint8Array([0]));
+      };
       socket.onmessage = (e) => {
         const all = new Uint8Array(e.data as ArrayBuffer);
-        this.relayHeard = Date.now();
+        line.heard = Date.now();
+        // Any answer means that the relay has this class for us, and did not turn us away
+        if (this.state === 'joining') { this.state = 'open'; this.events.change(); }
         if (all.length < 9) return;
         const id = latin.decode(all.subarray(0, 8));
         let link = links.get(id);
@@ -387,31 +466,43 @@ export class Room {
         }
         this.hear(id, link, all.subarray(8));
       };
-      socket.onclose = (e) => { for (const l of links.values()) l.ready = false; if (this.socket === socket && old?.readyState === WebSocket.OPEN) this.socket = old; if (e.code === 4009) { this.code = random(5, LETTERS); this.events.change(); void this.meet(); } };
+      socket.onclose = (e) => {
+        for (const l of links.values()) l.ready = false;
+        this.lines.delete(socket);
+        if (this.state === 'closed' || e.code !== 4009) return;
+        // The host before this one may still be on their way out, so the next try can work.
+        if (this.given && Date.now() - this.born < 4000) return;
+        // Somebody else has this code. If it is a new class, take another one. If it was ours, someone carried on with it.
+        if (this.state === 'joining' && !this.given) { this.code = random(5, LETTERS); this.events.change(); void this.meet(); this.connectRelay(); } else this.events.moved();
+      };
       return;
     }
     const link: Link = { relayed: true, ready: false, heard: Date.now(), send: (bytes) => { if (socket.readyState === WebSocket.OPEN) socket.send(bytes); }, close: () => socket.close() };
-    socket.onopen = () => { replace(); link.ready = true; link.heard = Date.now(); this.addToHost(link); this.hello(link); };
-    socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); if (bytes.length > 0) this.hearHost(link, bytes); };
-    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) this.nobody |= 2; if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`); };
+    socket.onopen = () => { replace(); this.socketBorn = Date.now(); link.ready = true; link.heard = Date.now(); this.addToHost(link); this.hello(link); };
+    socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); this.refused = 0; if (bytes.length > 0) this.hearHost(link, bytes); };
+    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) { this.nobody |= 2; this.refused++; }
+      if (e.code === 4010 && this.socket === socket) this.close('You opened this class in another tab, so you play there now.', true); if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`); };
   }
 
   /** Once a second: say you are still here, notice who is not, and mend what has broken. */
   private pulse() {
     const now = Date.now();
     // This computer or phone was asleep, so nobody could be heard. Start counting again.
-    if (now - this.pulsed > 4000) { this.host.heard = now; for (const p of this.people.values()) p.heard = now; this.relayHeard = Math.min(this.relayHeard, now - DEAD_AFTER + 2500); }
+    if (now - this.pulsed > 4000) { this.host.heard = now; for (const p of this.people.values()) p.heard = now; for (const l of this.lines.values()) l.heard = Math.min(l.heard, now - DEAD_AFTER + 2500); }
     this.pulsed = now;
     const socketDown = !this.socket || this.socket.readyState > 1;
     const beat = () => packTalk({ t: 'ping', at: performance.now(), match: this.match });
     if (this.hosting) {
-      if (!socketDown && this.socket!.readyState === WebSocket.OPEN) this.socket!.send(new Uint8Array([0])); // the relay answers this itself
-      // The website runs on several computers. If a guest cannot be heard, the host and the guest may have reached different ones, so try again.
+      for (const [line, { heard }] of [...this.lines]) {
+        if (now - heard > DEAD_AFTER) { this.lines.delete(line); line.close(); } else if (line.readyState === WebSocket.OPEN) line.send(new Uint8Array([0])); // the relay answers this itself
+      }
+      // The website runs on several computers. If a guest cannot be heard, the host and the guest may have reached different ones, so go to another one as well.
       const people = [...this.people.values()];
       const relayed = people.some((p) => p.links.some((l) => l.relayed && l.ready && now - l.heard < STALE_AFTER));
       const lost = people.some((p) => now - p.heard > STALE_AFTER);
-      const dead = now - this.relayHeard > DEAD_AFTER;
-      if (now - this.socketTried > (socketDown ? 1000 : dead ? 5000 : relayed ? Infinity : lost ? 5000 : 40_000)) this.connectRelay();
+      if (now - this.socketTried > (this.lines.size === 0 ? (socketDown ? 1000 : 5000) : lost ? 3000 : relayed ? Infinity : 40_000)) this.connectRelay();
+      // Someone else may still have had the code, such as this same person before a reload
+      if (this.peer?.destroyed && now - this.directTried > 10_000) void this.meet();
       if (this.state === 'joining' && now - this.born > 15_000) { this.close('Could not reach the internet to open a class. Check your connection and try again.'); return; }
       for (const p of [...this.people.values()]) { p.links.forEach((l) => { if (l.ready) l.send(beat()); }); if (now - p.heard > GONE_AFTER) this.drop(p); }
       if (this.people.size > 0) this.tellAll();
@@ -423,13 +514,21 @@ export class Room {
     if (direct && this.socket && !socketDown && now - this.born > 8000) this.socket.close();
     const byRelay = this.host.links.find((l) => l.relayed && l.ready);
     const dead = !socketDown && byRelay && now - byRelay.heard > DEAD_AFTER;
-    if (!direct && now - this.socketTried > (socketDown ? 1500 : dead ? 4000 : Infinity)) this.connectRelay();
+    if (!direct && now - this.socketTried > (socketDown ? (this.refused > 5 ? 4000 : 1500) : dead ? 3000 : Infinity)) this.connectRelay();
     if (!direct && now - this.directTried > (this.state === 'open' ? 15_000 : 9000)) void this.meet();
     if (this.state === 'joining') {
       // The host may only be away for a moment: sending the invite from a phone puts the game to sleep. So keep trying for a while.
       if (now - this.born > 45_000) this.close(this.nobody === 3 ? `There is no class with the code ${this.code}. Check the code, and that your friend still has the class open.` : `Could not get into class ${this.code}. Check the code, or ask your friend to open a new class.`);
       else this.events.change();
-    } else if (now - this.host.heard > GONE_AFTER) this.close('Lost the connection to the host. If they are on a phone, the game has to stay open on their screen.');
+    } else if (now - this.host.heard > GIVE_UP_AFTER) this.close('The host has been gone for five minutes.');
+    else if (now - this.host.heard > STALE_AFTER) this.events.change();
+  }
+
+  /** The page is on the screen again, or the phone is back on the internet: do not wait for the next try. */
+  wake() {
+    if (this.state === 'closed') return;
+    if (this.socket?.readyState !== WebSocket.OPEN) this.socketTried = 0;
+    this.pulse();
   }
 }
 

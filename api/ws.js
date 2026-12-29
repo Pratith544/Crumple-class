@@ -13,7 +13,11 @@ const CLASS = /^[A-Z]{5}$/;
 const ID = /^[a-z0-9]{8}$/;
 const MOST_GUESTS = 9;
 const MOST_CLASSES = 500;
-const HOST_MAY_BE_AWAY = 20_000; // a host that comes back in time finds everyone still here
+const HOST_MAY_BE_AWAY = 90_000; // a host that comes back in time finds everyone still here
+/** A host writes once a second. After this long without, its phone sleeps, and a guest may carry on with the class. */
+const HOST_IS_GONE = 15_000;
+/** The host said goodbye on purpose. */
+const GOODBYE = 4100;
 /** What one connection may send in a second, and in one message. A host writes to every guest, so it gets more. */
 const GUEST = { messages: 200, bytes: 64 * 1024, longest: 2048 };
 const HOST = { messages: 1500, bytes: 4 * 1024 * 1024, longest: 64 * 1024 };
@@ -22,7 +26,7 @@ const FROM_ONE_ADDRESS = { open: 60, classes: 20, aMinute: 300 };
 /** A receiver this many bytes behind has stopped listening. */
 const TOO_FAR_BEHIND = 1024 * 1024;
 
-/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, address: string, guests: Map<string, import('ws').WebSocket>, away?: NodeJS.Timeout }>} */
+/** @type {Map<string, { host: import('ws').WebSocket, hostId: string, heard: number, members: Set<string>, address: string, guests: Map<string, import('ws').WebSocket>, away?: NodeJS.Timeout }>} */
 const classes = new Map();
 /** @type {Map<string, number>} */
 const connected = new Map();
@@ -89,21 +93,34 @@ sockets.on('connection', (socket, request) => {
 
   if (hosting) {
     let room = classes.get(code);
-    if (room && room.hostId !== id) { socket.close(4009, 'taken'); return; }
+    if (room && room.hostId !== id) {
+      // Only someone who was in the class can carry on with it, and only when its host has gone.
+      const gone = !open(room.host) || Date.now() - room.heard > HOST_IS_GONE;
+      if (room.hostId !== '' && !(gone && room.members.has(id))) { socket.close(4009, 'taken'); return; }
+      const old = room.host;
+      Object.assign(room, { hostId: id, host: socket });
+      old.close(4009, 'taken over');
+    }
     if (!room) {
       const own = [...classes.values()].filter((r) => r.address === address).length;
       if (classes.size >= MOST_CLASSES || (address && own >= FROM_ONE_ADDRESS.classes)) { socket.close(4013, 'full'); return; }
-      room = { host: socket, hostId: id, address, guests: new Map() };
+      room = { host: socket, hostId: id, heard: 0, members: new Set(), address, guests: new Map() };
       classes.set(code, room);
     } else { const old = room.host; room.host = socket; if (old !== socket) old.close(4010, 'replaced'); }
     clearTimeout(room.away);
+    room.heard = Date.now();
     socket.on('message', (data) => {
+      room.heard = Date.now();
       if (!open(socket) || tooMuch(data)) return;
       if (data.length === 1) send(socket, data);
       else if (data.length > 8) send(room.guests.get(data.toString('latin1', 0, 8)), data.subarray(8));
     });
-    socket.on('close', () => {
+    socket.on('close', (reason) => {
       if (room.host !== socket) return;
+      if (reason === GOODBYE) {
+        room.hostId = '';
+        if (room.guests.size === 0) { classes.delete(code); return; }
+      }
       room.away = setTimeout(() => {
         if (open(room.host)) return;
         classes.delete(code);
@@ -118,6 +135,7 @@ sockets.on('connection', (socket, request) => {
   if (!room.guests.has(id) && room.guests.size >= MOST_GUESTS) { socket.close(4013, 'full'); return; }
   room.guests.get(id)?.close(4010, 'replaced');
   room.guests.set(id, socket);
+  if (room.members.size < 100) room.members.add(id);
   const from = Buffer.from(id, 'latin1');
   socket.on('message', (data) => { if (open(socket) && !tooMuch(data)) send(room.host, Buffer.concat([from, data])); });
   socket.on('close', () => { if (room.guests.get(id) === socket) room.guests.delete(id); });

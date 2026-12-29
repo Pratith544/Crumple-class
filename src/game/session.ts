@@ -1,5 +1,6 @@
 import { GuestMatch, HostMatch, stepsFrom } from '../net/match';
-import { Room, type Me, type RoomView } from '../net/room';
+import { forgetClass, ownId, rememberClass } from '../net/last';
+import { Room, type Before, type Me, type RoomView } from '../net/room';
 import { LONGEST, packSteps } from '../net/wire';
 import { M, metres } from '../sim/maths';
 import { clear, ROOMS } from '../sim/room';
@@ -98,6 +99,8 @@ export class Session {
   private host: HostMatch | null = null;
   private guest: GuestMatch | null = null;
   private room: Room | null = null;
+  private me: Me = { name: '', look: 0 };
+  private remembered = 0;
   /** The finished match on the results page, or in the replay. */
   private match: Match | null = null;
   /** The match as it was really played, while `match` may be a second try. */
@@ -148,6 +151,7 @@ export class Session {
     this.watcher.observe(canvas);
     document.addEventListener('visibilitychange', this.hidden);
     window.addEventListener('pagehide', this.gone);
+    window.addEventListener('online', this.back);
     window.addEventListener('pointerdown', this.touched, true);
     window.addEventListener('keydown', this.touched, true);
     this.menu();
@@ -163,16 +167,19 @@ export class Session {
     this.view.destroy();
     document.removeEventListener('visibilitychange', this.hidden);
     window.removeEventListener('pagehide', this.gone);
+    window.removeEventListener('online', this.back);
     window.removeEventListener('pointerdown', this.touched, true);
     window.removeEventListener('keydown', this.touched, true);
   }
 
-  private gone = () => { this.room?.away(); };
+  /** A page that the browser only puts aside comes back as it was. */
+  private gone = (e: PageTransitionEvent) => { if (!e.persisted) this.room?.away(); };
+  private back = () => this.room?.wake();
   private touched = () => this.sound.revive();
 
   /** An online match cannot stop for one person, so it keeps running when you switch to another tab. */
   private hidden = () => {
-    if (document.hidden) this.pause(true); else this.sound.revive();
+    if (document.hidden) this.pause(true); else { this.sound.revive(); this.back(); }
     if (document.hidden && this.room && !this.ticker) {
       // A background tab draws nothing and slows its timers down, but a worker's timer keeps its pace.
       try {
@@ -225,11 +232,41 @@ export class Session {
   // ---------------------------------------------------------------- Playing with friends
 
   /** Opens a class as its host, or goes into a friend's. */
-  enter(me: Me, code: string | null) {
+  enter(me: Me, code: string | null, hosting = code === null) {
     this.room?.leave();
     this.sound.wake();
-    this.room = new Room(code === null, code ?? '', me, {
-      change: () => { if (this.room?.state === 'closed' && this.guest && this.phase === 'play') this.menu(); },
+    this.me = me;
+    this.open(code ?? '', hosting);
+  }
+
+  /** Once more into the class that this player just lost. */
+  retry() { const { room } = this; if (room) this.enter(this.me, room.code, room.hosting); }
+
+  /** Guest: becomes the host of the class they are in, because its host has gone. */
+  carryOn(news = 'You are the host now.') {
+    const room = this.room;
+    if (!room || room.hosting) return;
+    const { bots, level } = room.view();
+    room.leave();
+    if (this.phase === 'play' && !this.trial) this.menu();
+    this.open(room.code, true, { bots, level, news });
+  }
+
+  private open(code: string, hosting: boolean, before: Before = {}) {
+    this.remembered = 0;
+    const room: Room = new Room(hosting, code, this.me, {
+      change: () => {
+        // Remember the class while it is there, for going back into it
+        if (room.final) forgetClass(); else if (room.state === 'open' && Date.now() - this.remembered > 5000) { this.remembered = Date.now(); rememberClass(room.code, room.hosting); }
+        if (this.room === room && room.state !== 'open' && this.guest && this.phase === 'play') this.menu();
+      },
+      inherit: (news) => { if (this.room === room) this.carryOn(news); },
+      moved: () => {
+        if (this.room !== room) return;
+        room.leave(true);
+        if (this.phase === 'play' && !this.trial) this.menu();
+        this.open(room.code, false);
+      },
       start: (_, seed, cast, mine) => this.play(seed, cast, mine, null),
       steps: (from, steps, margin) => { this.guest?.receive(from, steps, margin); this.quiet = 0; },
       check: (index, value) => this.guest?.check(index, value),
@@ -239,11 +276,15 @@ export class Session {
       seat: (person) => this.seat(person),
       renamed: (place, member) => this.recast(place, member),
       benched: () => { if (this.guest) this.menu(); },
-    });
+    }, 'both', undefined, { id: ownId(), ...before });
+    this.room = room;
   }
 
   leaveRoom() {
-    this.room?.leave();
+    const { room } = this;
+    room?.leave();
+    // Whoever leaves and comes back is a guest: by then someone else is the host.
+    if (room && !room.final && room.view().people.length > 1) rememberClass(room.code, false); else forgetClass();
     this.room = null;
     this.menu();
   }

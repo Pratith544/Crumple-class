@@ -213,3 +213,6 @@ main.replay:not(.fingers) .health, main.replay:not(.fingers) .supplies { bottom:
 .panel p { min-height: 18px; line-height: 1.25; font-size: 13px; text-align: center; } .panel .ends { display: flex; gap: 8px; } .ends button { flex: 1; padding-inline: 6px; } .panel button { min-height: 40px; }
 @media (orientation: portrait) { .panel { top: 27%; } .panel.low { bottom: 30%; } }
 .aims { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; } .aims button { padding-inline: 4px; font-size: 15px; }
+.away { display: grid; gap: 8px; padding: 10px 14px; background: #fff0bd; border-radius: 8px; } .away p, .news { margin: 0; } .news { font-weight: 700; }
+.lost { position: absolute; z-index: 1; left: 50%; top: 30%; transform: translateX(-50%); width: min(340px, calc(100% - 32px)); box-shadow: 0 10px 28px -8px #20304ab0; border-radius: 8px; }
+button.back { background: #fff0bd; }

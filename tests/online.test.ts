@@ -6,7 +6,8 @@ import { Aim, nearest, pointing } from '../src/game/aim';
 import { Bot } from '../src/game/bot';
 import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
 import { GuestMatch, HostMatch, stepsFrom } from '../src/net/match';
-import { Room, type RoomEvents } from '../src/net/room';
+import { type Before, Room, type RoomEvents } from '../src/net/room';
+import { readLast } from '../src/net/last';
 import { packPresses, packSteps, readPresses, readSteps, WIRE } from '../src/net/wire';
 import { shouldTopUp } from '../src/game/topup';
 import { M, metres } from '../src/sim/maths';
@@ -286,7 +287,7 @@ describe('a class through the relay', () => {
   afterAll(() => { (relay as Server).closeAllConnections(); (relay as Server).close(); });
 
   const until = async (test: () => boolean, what: string) => { for (let i = 0; i < 200; i++) { if (test()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`Waited too long: ${what}`); };
-  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {}, benched() {} };
+  const nothing: RoomEvents = { change() {}, start() {}, steps() {}, check() {}, presses() {}, need() {}, left() {}, seat: () => 0, renamed() {}, benched() {}, inherit() {}, moved() {} };
 
   it('lets friends in, starts a match, carries it, and notices who leaves', async () => {
     const heard: { place: number; from: number }[] = [];
@@ -295,7 +296,8 @@ describe('a class through the relay', () => {
     await until(() => host.view().state === 'open', 'the class to open');
     const starts: { cast: Member[]; me: number }[] = [];
     const got: number[] = [];
-    const join = (name: string) => new Room(false, host.code, { name, look: 3 }, { ...nothing, start: (_m, _s, cast, me) => starts.push({ cast, me }), steps: (from) => got.push(from) }, 'relay', address);
+    const join = (name: string) => new Room(false, host.code, { name, look: 3 }, { ...nothing, start: (_m, _s, cast, me) => starts.push({ cast, me }), steps: (from) => got.push(from), inherit: () => heirs.push(name) }, 'relay', address);
+    const heirs: string[] = [];
     const a = join('Ana');
     await until(() => host.view().people.length === 2, 'Ana');
     const b = join('Bo');
@@ -322,9 +324,85 @@ describe('a class through the relay', () => {
     await until(() => left.length === 1, 'Ana leaving');
     expect(left).toEqual([1]);
     host.leave();
-    await until(() => b.view().state === 'closed' && late.view().state === 'closed', 'the class to close');
-    expect(b.view().problem).toMatch(/closed the class/);
+    // The first of those who are left gets the class, and the others go to them
+    await until(() => heirs.length === 1 && [b, late].filter((r) => r.view().state === 'joining').length === 1, 'someone to get the class');
+    b.leave(); late.leave();
   }, 20_000);
+
+  it('lets the others carry on when the host leaves, and the old host back in as a guest', async () => {
+    const news: string[] = [];
+    const rooms: Room[] = [];
+    // What the game does with these two events
+    const person = (name: string, code: string, hosting: boolean, before: Before = { id: `${name}00000000`.toLowerCase().slice(0, 8) }): Room => {
+      const room: Room = new Room(hosting, code, { name, look: 1 }, {
+        ...nothing,
+        inherit: (n) => { news.push(`${name}: ${n}`); room.leave(); person(name, code, true, { ...before, bots: 1 }); },
+        moved: () => { room.leave(true); person(name, code, false, before); },
+      }, 'relay', address, before);
+      rooms.push(room);
+      return room;
+    };
+    const now = (name: string) => rooms.filter((r) => r.view().people.some((p) => p.you && p.name === name)).pop()!.view();
+    const first = person('Hosty', '', true);
+    await until(() => first.view().state === 'open', 'the class');
+    person('Asha', first.code, false);
+    await until(() => first.view().people.length === 2, 'Asha');
+    person('Ravi', first.code, false);
+    await until(() => first.view().people.length === 3 && now('Asha').people.length === 3 && now('Ravi').people.length === 3, 'both to know each other');
+    first.leave();
+    await until(() => now('Asha').hosting && now('Asha').people.length === 2 && now('Ravi').people.find((p) => p.host)?.name === 'Asha', 'Asha to be the host');
+    expect(news).toEqual(['Asha: Hosty left, so this is your class now.']);
+    expect(now('Asha').code).toBe(first.code);
+    expect(now('Asha').bots).toBe(1);
+    person('Hosty', first.code, true); // the page was only reloaded, and still thinks it is the host
+    await until(() => now('Asha').people.length === 3 && !now('Hosty').hosting && now('Hosty').state === 'open', 'Hosty to be back');
+    rooms.forEach((r) => r.leave());
+  }, 25_000);
+
+  it('keeps the class while the host is away, and lets only its people take over', async () => {
+    let moved = 0;
+    const host = new Room(true, '', { name: 'H', look: 0 }, { ...nothing, moved: () => { moved++; host.leave(true); } }, 'relay', address, { id: 'hosthost' });
+    await until(() => host.view().state === 'open', 'the class');
+    const guest = new Room(false, host.code, { name: 'G', look: 1 }, nothing, 'relay', address, { id: 'guestgue' });
+    await until(() => host.view().people.length === 2, 'the guest');
+    // The host's phone sleeps: nothing is sent, but the connection stays
+    const inside = host as unknown as { clock: ReturnType<typeof setInterval>; hear: unknown };
+    clearInterval(inside.clock);
+    inside.hear = () => {};
+    await until(() => guest.view().away, 'the guest to notice');
+    await new Promise((r) => setTimeout(r, 13_000)); // this used to be the end of the class
+    expect(guest.view().state).toBe('open');
+    const stranger = new Room(true, host.code, { name: 'S', look: 2 }, nothing, 'relay', address, { id: 'stranger' });
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(stranger.view().state).toBe('joining');
+    stranger.leave(true);
+    guest.leave(true);
+    const next = new Room(true, host.code, { name: 'G', look: 1 }, nothing, 'relay', address, { id: 'guestgue' });
+    await until(() => next.view().state === 'open' && moved === 1, 'the guest to carry on');
+    next.leave();
+  }, 30_000);
+
+  it('opens a locked door for people who were already in', async () => {
+    const left: number[] = [];
+    const host = new Room(true, '', { name: 'H', look: 0 }, { ...nothing, left: (p) => left.push(p) }, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    const guest = new Room(false, host.code, { name: 'G', look: 1 }, nothing, 'relay', address, { id: 'guestgue' });
+    await until(() => host.view().people.length === 2, 'the guest');
+    host.lock(true);
+    guest.leave(); // reloads the page
+    await until(() => host.view().people.length === 1, 'the guest to be gone');
+    const again = new Room(false, host.code, { name: 'G', look: 1 }, nothing, 'relay', address, { id: 'guestgue' });
+    const stranger = new Room(false, host.code, { name: 'S', look: 1 }, nothing, 'relay', address, { id: 'stranger' });
+    await until(() => again.view().state === 'open' && stranger.view().state === 'closed', 'only the guest to get in');
+    expect(stranger.view().final).toBe(true);
+    again.leave(); host.leave();
+  }, 15_000);
+
+  it('remembers the class for half an hour, and nothing that makes no sense', () => {
+    const now = 1e12;
+    expect(readLast(JSON.stringify({ code: 'ABCDE', hosting: true, at: now - 60_000 }), now)).toEqual({ code: 'ABCDE', hosting: true, at: now - 60_000 });
+    for (const text of [null, '', '7', '{"code":"ABC"}', JSON.stringify({ code: 'ABCDE', at: now - 31 * 60_000 }), JSON.stringify({ code: '<b>AB', at: now })]) expect(readLast(text, now)).toBeNull();
+  });
 
   it('gets through a dropped connection', async () => {
     const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);

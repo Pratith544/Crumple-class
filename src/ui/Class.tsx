@@ -13,9 +13,10 @@ const invited = canGoOnline ? cleanCode(new URLSearchParams(location.search).get
 export const invite = invited.length === 5 ? invited : null;
 let pending = invite;
 /** An invite counts once, so neither a reload nor the next visit to this page goes back to an old class. */
+export const hasInvite = () => pending !== null;
 export const forgetInvite = () => { if (pending) history.replaceState(null, '', location.pathname); pending = null; };
 
-export function Friends({ enter, back }: { enter: (code: string | null) => void; back: () => void }) {
+export function Friends({ enter, back, extra }: { extra: React.ReactNode; enter: (code: string | null) => void; back: () => void }) {
   const [code, setCode] = useState(pending ?? '');
   const [asked, setAsked] = useState(pending !== null);
   if (!canGoOnline) return (
@@ -36,6 +37,7 @@ export function Friends({ enter, back }: { enter: (code: string | null) => void;
   return (
     <>
       <h2>Play with friends</h2>
+      {extra}
       <p>Open a class and send your friends the link, or type in the code of a friend’s class.</p>
       <button className="main" onClick={() => enter(null)}>Open a new class</button>
       <form className="join" onSubmit={(e) => { e.preventDefault(); if (code.length === 5) enter(code); }}>
@@ -62,7 +64,7 @@ export function People({ room, remove }: { room: RoomView; remove: (n: number) =
   );
 }
 
-export function Lobby({ room, levels, setUp, start, leave, lock, remove }: {
+export function Lobby({ room, levels, setUp, start, leave, lock, remove, retry, carryOn }: { retry: () => void; carryOn: () => void;
   room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number) => void;
 }) {
   const [copied, setCopied] = useState('');
@@ -76,14 +78,16 @@ export function Lobby({ room, levels, setUp, start, leave, lock, remove }: {
   };
   if (room.state === 'closed') return (
     <>
-      <h2>Class closed</h2>
+      <h2>{room.final ? 'You are out of the class' : `Lost class ${room.code}`}</h2>
       <p role="alert">{room.problem}</p>
-      <button className="main" onClick={leave}>Back</button>
+      {!room.final && <button className="main" onClick={retry}>Try to get back in</button>}
+      <button className={room.final ? 'main' : 'link'} onClick={leave}>Back</button>
     </>
   );
   if (room.state === 'joining') return (
     <>
       <h2>{room.hosting ? 'Opening a class…' : `Joining ${room.code}…`}</h2>
+      {room.news && <p>{room.news}</p>}
       <p role="status">{room.slow ? 'No answer yet, still trying. Your friend needs to have the game open on their screen.' : 'This can take a few seconds.'}</p>
       <button onClick={leave}>Cancel</button>
     </>
@@ -95,6 +99,8 @@ export function Lobby({ room, levels, setUp, start, leave, lock, remove }: {
   return (
     <>
       <h2>Class {room.code}</h2>
+      {room.news && <p className="news" role="status">{room.news}</p>}
+      <Away room={room} carryOn={carryOn} />
       <People room={room} remove={remove} />
       {room.hosting ? (
         <>
@@ -114,9 +120,22 @@ export function Lobby({ room, levels, setUp, start, leave, lock, remove }: {
           <p className="small">{room.total < 2 ? 'One against one as soon as a friend joins,' : `${room.total} playing`} in the <b>{map.name.toLowerCase()}</b>, first to {map.win}.{map === ROOMS[0] ? ' With 7 or more, you move to the science lab.' : ''}</p>
           <button className="main" disabled={room.total < 2} onClick={start}>{room.total < 2 ? 'Waiting for a friend to join…' : 'Start the paper fight'}</button>
         </>
-      ) : <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
+      ) : !room.away && <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
       {room.hosting && people > 1 && <button onClick={() => lock(!room.locked)}>{room.locked ? 'Locked: let new people in' : 'Lock the class: nobody new'}</button>}
-      <button className="link" onClick={leave}>{room.hosting ? 'Close the class' : 'Leave the class'}</button>
+      <button className="link" onClick={leave}>{room.hosting && people === 1 ? 'Close the class' : 'Leave the class'}</button>
+      {room.hosting && people > 1 && <p className="small">If you leave, {room.people[1].name} becomes the host.</p>}
     </>
+  );
+}
+
+/** For guests, while nothing comes from the host. They stay in the class, so there is nothing they have to do. */
+export function Away({ room, carryOn }: { room: RoomView; carryOn: () => void }) {
+  if (!room.away) return null;
+  const host = room.people.find((p) => p.host)?.name ?? 'the host';
+  return (
+    <div className="away" role="status">
+      <p><b>Connection lost.</b> {room.alone ? `${host} may be in another app. You go back in by yourself as soon as they return.` : 'Getting you back in…'}</p>
+      {room.alone && <button onClick={carryOn}>Carry on without {host}</button>}
+    </div>
   );
 }

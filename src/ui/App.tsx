@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AimHelp } from '../game/aim';
 import type { BotLevel } from '../game/bot';
 import type { Member } from '../game/cast';
 import { fatesOf, ranked } from '../game/fates';
 import { Session, type Note, type Status } from '../game/session';
+import { lastClass } from '../net/last';
 import { CLASSROOM } from '../sim/room';
 import { DUSTER, PEN, REWARD, RULES, SUPPLIES } from '../sim/world';
 import { Cheer } from './Cheer';
-import { forgetInvite, Friends, invite, Lobby, People } from './Class';
+import { Away, canGoOnline, forgetInvite, Friends, hasInvite, invite, Lobby, People } from './Class';
 import { Editor, useWhich } from './Editor';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
@@ -108,6 +109,11 @@ export function App() {
   // A second try is yours alone, even if the match it comes from was played with friends.
   const online = status?.trial ? null : room;
   const enter = (code: string | null) => { forgetInvite(); session.current?.enter({ name: profile.name, look: profile.look }, code); };
+  const retry = () => session.current?.retry();
+  const carryOn = () => session.current?.carryOn();
+  // Looked up once: it is only for coming back after this page was closed, reloaded or left by accident.
+  const last = useMemo(() => (room || phase !== 'menu' ? null : lastClass()), [room === null, phase]);
+  const goBack = () => { forgetInvite(); if (last) session.current?.enter({ name: profile.name, look: profile.look }, last.code, last.hosting); };
   const startRoom = () => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.startRoom(); };
   const leaveRoom = () => { session.current?.leaveRoom(); setPage('friends'); };
   const cast = status?.cast ?? [];
@@ -116,6 +122,8 @@ export function App() {
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
   const fates = fatesOf(status?.scores ?? []);
   const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} aim={aim} setAim={setAim} autoReload={autoReload} setAutoReload={setAutoReload} />;
+
+  const lastButton = last && canGoOnline && !hasInvite() && <button className="back" onClick={goBack}>Go back to class {last.code}</button>;
 
   if (failed) return <main className="failed"><h1>Crumple Class</h1><p>This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.</p></main>;
 
@@ -130,12 +138,13 @@ export function App() {
 
       {phase === 'menu' && status && !editing && (
         <Page>
-          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} />
-            : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} retry={retry} carryOn={carryOn} />
+            : page === 'friends' ? <><Friends extra={lastButton} enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>
                 <p>The teacher is out for three minutes. Crumple {CLASSROOM.win} classmates before the bell.</p>
                 <ProfileCard profile={profile} change={setProfile} />
+                {lastButton}
                 <button className="main" onClick={start}>Play against bots</button>
                 <div className="choice" role="group" aria-label="How good the bots are">
                   {LEVELS.map((l) => <button key={l.id} aria-pressed={level === l.id} onClick={() => setLevel(l.id)}>{l.name}</button>)}
@@ -161,9 +170,11 @@ export function App() {
           {touch && <button onClick={() => setEditing(true)}>Move the buttons</button>}
           {touch && <FullScreen />}
           <Keys touch={touch} lefty={screen.stick.side === 'right'} />
-          <button className="link" onClick={() => (status?.trial ? session.current?.showOriginal() : room ? leaveRoom() : session.current?.menu())}>{status?.trial ? 'Stop this second try' : !room ? 'Leave this match' : room.hosting ? 'Close the class for everyone' : 'Leave the class'}</button>
+          <button className="link" onClick={() => (status?.trial ? session.current?.showOriginal() : room ? leaveRoom() : session.current?.menu())}>{status?.trial ? 'Stop this second try' : !room ? 'Leave this match' : room.hosting && room.people.length > 1 ? 'Leave, and end the match for everyone' : 'Leave the class'}</button>
         </Page>
       )}
+
+      {phase === 'play' && !paused && online?.away && <div className="lost"><Away room={online} carryOn={carryOn} /></div>}
 
       {phase === 'over' && status && status.scene >= 0 && <Ending scene={status.scene} scores={status.scores} cast={cast} mine={status.mine} skip={() => session.current?.skipScenes()} />}
 
@@ -178,12 +189,14 @@ export function App() {
             ))}
           </ol>
           {!room ? <button className="main" onClick={start}>Play again</button>
-            : room.state === 'closed' ? <p role="alert">{room.problem}</p>
-              : room.hosting ? <button className="main" onClick={startRoom}>Start the next match</button>
+            : room.state === 'closed' ? <><p role="alert">{room.problem}</p>{!room.final && <button className="main" onClick={retry}>Try to get back in</button>}</>
+              : room.state === 'joining' ? <p role="status">{room.news} Getting back into class {room.code}…</p>
+              : room.away ? <Away room={room} carryOn={carryOn} />
+              : room.hosting ? <>{room.news && <p className="news" role="status">{room.news}</p>}{room.total < 2 ? <p role="status">Waiting for your friends to come back…</p> : <button className="main" onClick={startRoom}>Start the next match</button>}</>
                 : <p role="status">Waiting for {room.people.find((p) => p.host)?.name ?? 'the host'} to start the next match.</p>}
           <WhatIfs session={session.current!} match={status.finished} />
           <button onClick={() => watch()}>Watch the replay</button>
-          {room?.state === 'open' ? <button className="link" onClick={() => session.current?.menu()}>Back to the class</button>
+          {room && room.state !== 'closed' ? <button className="link" onClick={() => session.current?.menu()}>Back to the class</button>
             : <button className="link" onClick={() => (room ? leaveRoom() : session.current?.menu())}>Back to the start</button>}
           {status.verdict && (status.verdict.exact
             ? <p className="small">Replay checked: it matches the match exactly.</p>
@@ -318,7 +331,7 @@ function Hud({ status, replay, small, onChoose, screen }: { screen?: Screen; sta
           {status.lostStreak >= 2 && <em>You had {status.lostStreak} in a row. Getting crumpled starts it again, so stay sneaky!</em>}
         </div>
       )}
-      {status.waiting ? <p className="hint" role="status">Waiting for the host…</p> : status.loose && !status.ended && <p className="hint">Click to look around with your mouse</p>}
+      {status.waiting && !status.room?.away ? <p className="hint" role="status">Waiting for the host…</p> : status.loose && !status.ended && <p className="hint">Click to look around with your mouse</p>}
       {replay && <strong className="stamp">Replay</strong>}
       {status.trial && !replay && <strong className="stamp what">{status.trial.count > 0 ? 'What if' : status.trial.copying ? 'What if: everyone repeats their real moves' : 'What if: anything can happen now'}</strong>}
       {status.trial && status.trial.count > 0 && <p key={status.trial.count} className="count" role="status">{status.trial.count}</p>}

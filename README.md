@@ -83,6 +83,15 @@ A replay holds only what everyone pressed, so any moment can be rebuilt exactly,
 - `src/game/whatif.ts` picks the moments that the results page suggests.
 - A second try is recorded from the first second of the match, so it is an ordinary replay: it is checked, can be watched, and can be taken over again.
 
+## Staying together
+
+Connections break all the time: phones sleep, people reload, and Vercel cuts every connection to the relay after five minutes. So a class only ends when everybody has left.
+
+- A guest keeps trying for five minutes (`GIVE_UP_AFTER` in `src/net/room.ts`). A bot has their place until they are back, and then they get it back.
+- If the host leaves, the next person becomes the host of the same class, with the same code. If the host just goes quiet, a guest can choose to carry on without them after 20 seconds.
+- `src/net/last.ts` remembers who you are and which class you were in, for "Go back to class" after a reload.
+- A host can be connected to several copies of the relay at once, because Vercel may send each guest to a different one.
+
 ## Safety
 
 - The relay (`api/ws.js`) is open to the internet, so nothing that arrives may stop it. It limits how much one connection may send and how many connections and classes one internet address may have. The numbers are at the top of the file.

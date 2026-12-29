@@ -42,6 +42,9 @@ export class View {
   private ending: Ending;
   /** After the match: the scores, and how many seconds ago it ended. */
   after: { scores: number[]; at: number } | null = null;
+  /** In a second try: what you really did at this moment. */
+  ghost: { now: World['players'][number]; before: Pose } | null = null;
+  private haunt: Doodle | null = null;
   private place = -1;
   private doodles: Doodle[] = [];
   private cast: Member[] = [];
@@ -109,6 +112,15 @@ export class View {
     this.doodles = cast.map((c) => new Doodle(c, cast.length > 6));
     this.doodles.forEach((d) => this.scene.add(d.root));
   }
+  /** The see-through copy of whoever you play in a second try. */
+  setGhost(member: Member | null) {
+    if (this.haunt) { this.scene.remove(this.haunt.root); this.haunt.dispose(); this.haunt = null; }
+    if (!member) return;
+    this.haunt = new Doodle(member, false);
+    this.haunt.haunt();
+    this.scene.add(this.haunt.root);
+  }
+
   /** The same place in the match, but now it is someone else. */
   rename(who: number, member: Member) {
     const was = this.doodles[who];
@@ -234,6 +246,7 @@ export class View {
 
   /** The teacher deals with everyone at the front of the room. */
   private drawAfter(w: World, { scores, at }: { scores: number[]; at: number }, seconds: number) {
+    if (this.haunt) this.haunt.root.visible = false;
     const c = this.camera;
     this.air.forEach((a) => this.scene.remove(a.mesh)); this.air.clear();
     this.lunch.visible = false; this.smoke.hide(); this.noises.clear();
@@ -272,6 +285,16 @@ export class View {
       if (p) d.show(p, kindOf(w, p.slot), poses[i].x / M, poses[i].y / M, poses[i].yaw, poses[i].pitch, seconds, i === eyes, this.time, this.camera.position);
       else d.root.visible = false;
     });
+
+    if (this.haunt) {
+      const g = this.ghost;
+      const x = g ? mix(g.before.x, g.now.x, part) / M : 0;
+      const z = g ? mix(g.before.y, g.now.y, part) / M : 0;
+      // At first it stands exactly where you stand, and you do not want to look at it from inside
+      const apart = Math.hypot(x - this.camera.position.x, z - this.camera.position.z) > 0.9;
+      if (g && apart) this.haunt.show(g.now, 0, x, z, mixAngle(g.before.yaw, g.now.yaw, part), mix(g.before.pitch, g.now.pitch, part), seconds, false, this.time, this.camera.position);
+      else this.haunt.root.visible = false;
+    }
 
     const seen = new Set<number>();
     for (const f of w.flying) {

@@ -124,7 +124,7 @@ button:disabled { opacity: 0.45; cursor: default; } a { color: #1c5fd0; }
 details summary { font-weight: 700; cursor: pointer; padding: 6px 0; } details .keys { padding-top: 4px; }
 @media (max-width: 480px) { .page { padding-left: 62px; } .looks button { width: 24px; } .looks img { width: 58px; height: 58px; } }
 @media (max-height: 480px) and (min-width: 560px) {
-  .page > .profile, .page > details, .page > .people { grid-column: 2; } .page > .profile { grid-row: 1 / span 3; } .page > details { grid-row: 4 / span 4; align-self: start; } .page > .people { grid-row: 1 / span 6; align-self: center; }
+  .page > .profile, .page > details, .page > .people { grid-column: 2; } .page > .profile { grid-row: 1 / span 3; } .page > details { grid-row: 4 / span 4; align-self: start; } .page > .people { grid-row: 1 / span 6; align-self: center; } .page > .endings { grid-column: 2; grid-row: 1 / span 5; align-self: center; }
 }
 .settings .toggles { grid-column: 1 / -1; display: flex; gap: 8px; } .toggles button { flex: 1; padding-inline: 8px; }
 main.failed .keys div { grid-template-columns: 170px 1fr; }
@@ -192,3 +192,10 @@ main.failed .keys div { grid-template-columns: 170px 1fr; }
 .people li > button { flex: none; min-height: 0; padding: 3px 10px; font-size: 13px; } .people li > span { white-space: nowrap; font-size: 13px; }
 /* In a replay, the panel with the line takes the bottom of the screen. */
 main.replay:not(.fingers) .health, main.replay:not(.fingers) .supplies { bottom: 134px; } main.replay.fingers .supplies, main.replay.fingers .health { display: none; }
+/* A second try */
+.stamp.what { background: #5546c8; white-space: nowrap; }
+.count { position: absolute; left: 50%; top: 40%; margin: 0; font: 130px/1 Schoolbell, cursive; color: #fff; -webkit-text-stroke: 8px var(--ink); paint-order: stroke fill; transform: translate(-50%, -50%); pointer-events: none; animation: count 1s ease-out; } @keyframes count { from { transform: translate(-50%, -50%) scale(1.7) rotate(-6deg); } 25% { transform: translate(-50%, -50%); } }
+.endings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .endings div { display: grid; border: 2px solid #c9d3df; border-radius: 6px; padding: 8px 14px 10px; } .endings .new { background: #fff0bd; border-color: var(--ink); } .endings span { font-size: 14px; } .endings b { font: 40px/1.05 Schoolbell, cursive; } .endings em { font-style: normal; font-weight: 700; }
+.player .over { margin-left: auto; }
+@media (max-height: 480px) { .count { font-size: 88px; } }
+@media (prefers-reduced-motion: reduce) { .count { animation: none; } }

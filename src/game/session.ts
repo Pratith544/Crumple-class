@@ -13,11 +13,16 @@ import { castFor, type Member } from './cast';
 import { scenesOf } from './fates';
 import { Controls } from './input';
 import { Sound } from './sound';
+import { SecondTry, startFrom } from './secondtry';
 import { Timeline, type Mark } from './timeline';
 import { shouldTopUp } from './topup';
 
 /** A finished match, ready to be watched. */
-export interface Match { timeline: Timeline; cast: Member[]; mine: number; verdict: Verdict }
+export interface Match {
+  timeline: Timeline; cast: Member[]; mine: number; verdict: Verdict; level: BotLevel;
+  /** Set if this is a second try: the match it began in, and from when. */
+  began: { match: Match; from: number } | null;
+}
 
 export type Phase = 'menu' | 'play' | 'over' | 'replay';
 /** A line in the message feed: someone crumpled someone, or earned a reward for a streak. */
@@ -63,6 +68,8 @@ export interface Status {
   /** Online: nothing has come from the host for a while. */
   waiting: boolean;
   room: RoomView | null;
+  /** In a second try, or on its results page. `count` runs from 3 to 0 before it starts, and `copying` tells that the others still repeat their real moves. */
+  trial: { count: number; copying: boolean; from: number; real: number[] } | null;
   /** Counts finished matches, so each one is added to your profile once. */
   finished: number;
 }
@@ -89,6 +96,12 @@ export class Session {
   private room: Room | null = null;
   /** The finished match on the results page, or in the replay. */
   private match: Match | null = null;
+  /** The match as it was really played, while `match` may be a second try. */
+  private original: Match | null = null;
+  private trial: SecondTry | null = null;
+  /** Seconds until a second try starts. */
+  private count = 0;
+  private level: BotLevel = 'normal';
   private mine = 0;
   private eyes = -1;
   private paused = false;
@@ -170,13 +183,15 @@ export class Session {
     if (cast !== this.cast) { this.cast = cast; this.view.setCast(cast); }
     Object.assign(this, { phase, eyes, paused: false, owed: 0, overFor: 0, notes: [], taken: 0, inked: 0, cheer: { id: 0, count: 0 }, lostStreak: 0, inARow: 0, lastOut: null, speed: 1, quiet: 0 });
     this.view.clear();
+    this.view.ghost = null;
+    this.view.setGhost(this.trial ? cast[eyes] : null);
   }
 
   /** Four bots making a mess behind the menu. */
   menu() {
     const seed = freshSeed();
     this.controls.stop();
-    this.host = this.guest = null;
+    this.host = this.guest = this.trial = null;
     this.bots = [0, 1, 2, 3].map((i) => new Bot(seed + i, i, 'normal'));
     this.begin(seed, castFor([], 4), 'menu', -1);
   }
@@ -185,7 +200,8 @@ export class Session {
   start(level: BotLevel, me: Me) { this.play(freshSeed(), castFor([me], 4), 0, level); }
 
   private play(seed: number, cast: Member[], mine: number, level: BotLevel | null) {
-    this.match = null;
+    this.match = this.original = this.trial = null;
+    this.level = level ?? this.room?.level ?? 'normal';
     this.mine = mine;
     this.redCross = level === 'easy' && this.room === null;
     this.sentUpTo = 0;
@@ -318,8 +334,46 @@ export class Session {
 
   leaveReplay() { if (this.match) this.show(this.match); }
 
+  // ---------------------------------------------------------------- A second try
+
+  /** Plays on from the moment the replay is at, as whoever you are watching. */
+  playFromHere() { if (this.phase === 'replay' && this.match) this.tryFrom(this.match, this.world.tick, this.eyes < 0 ? this.match.mine : this.eyes); }
+
+  /** The same moment once more. */
+  tryAgain() {
+    const began = this.trial ? this.trialBegan : this.match?.began;
+    if (began) this.tryFrom(began.match, began.from, this.mine);
+  }
+  private trialBegan: Match['began'] = null;
+
+  /** Back to the results of the match as it was really played. */
+  showOriginal() { if (this.original) this.show(this.original); }
+
+  private tryFrom(match: Match, tick: number, who: number) {
+    const from = startFrom(match.timeline, tick, who);
+    this.host = this.guest = null;
+    this.trialBegan = { match, from };
+    this.trial = new SecondTry(match.timeline, from, who, match.level);
+    this.mine = who;
+    this.redCross = false;
+    // Whoever you play is a person now, even if a bot played them before
+    const cast = match.cast.map((c, i) => (i === who ? { ...c, bot: false } : c));
+    this.begin(match.timeline.replay.seed, cast, 'play', who, this.trial.world);
+    const p = this.world.players[who];
+    this.inARow = p.streak;
+    this.controls.face(p.yaw);
+    this.controls.pitch = p.pitch;
+    this.controls.setRewarded(p.ammo[REWARD] > 0);
+    this.controls.choose(p.slot);
+    this.controls.start();
+    this.sound.wake();
+    this.count = 3;
+    this.sound.tick(3);
+  }
+
   /** The results page of a finished match. */
   private show(match: Match) {
+    this.trial = null;
     this.match = match;
     this.mine = match.mine;
     this.controls.stop();
@@ -344,8 +398,9 @@ export class Session {
     // After a long gap, such as a hidden tab, carry on from here and don't race to catch up.
     const seconds = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
-    const online = this.phase === 'play' && this.room !== null;
-    const moving = this.paused && !online ? 0 : seconds * (this.phase === 'replay' ? this.speed : 1);
+    const online = this.phase === 'play' && this.room !== null && !this.trial;
+    const waiting = this.countDown(seconds);
+    const moving = waiting || (this.paused && !online) ? 0 : seconds * (this.phase === 'replay' ? this.speed : 1);
     if (this.phase === 'play' && !this.paused) this.controls.turn(seconds);
     const agreed = this.phase === 'play' && this.guest ? this.hearNews(this.guest, seconds) : [];
     const { guest } = this;
@@ -360,6 +415,16 @@ export class Session {
       this.view.draw(guest.shown(), this.before, guest.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, guest.slide, seconds);
     } else this.view.draw(this.world, this.before, this.world.over ? 1 : this.owed / STEP, this.eyes, live ? this.controls : null, moving, undefined, seconds);
     this.report();
+  }
+
+  /** Before a second try, everything stands still for three seconds, so you can see where you are. True while it does. */
+  private countDown(seconds: number): boolean {
+    if (!this.trial || this.phase !== 'play' || this.count <= 0) return false;
+    if (this.paused) return true;
+    const before = Math.ceil(this.count);
+    this.count -= seconds;
+    if (Math.ceil(this.count) < before) this.sound.tick(Math.max(0, Math.ceil(this.count)));
+    return this.count > 0;
   }
 
   /** Runs the teacher's scenes after a match. */
@@ -422,6 +487,15 @@ export class Session {
     const presses = this.paused ? { ...IDLE, yaw: Math.round(this.controls.yaw) & 65535, slot: this.controls.slot } : this.controls.read();
     this.sinceThrow = presses.buttons & (Button.throw | Button.ruler) ? 0 : this.sinceThrow + 1;
     if (this.autoReload && presses.slot === w.players[this.mine].slot && shouldTopUp(w, this.mine, this.sinceThrow)) presses.buttons |= Button.reload;
+    if (this.trial) {
+      this.before = capture(w);
+      const { real, who } = this.trial;
+      const was = capture(real).players[who];
+      const events = this.trial.advance(presses);
+      this.view.ghost = real.over ? null : { now: real.players[who], before: was };
+      this.happened(events, w);
+      return;
+    }
     if (this.guest) {
       const at = w.tick;
       const events = this.guest.advance(presses);
@@ -515,16 +589,19 @@ export class Session {
   }
 
   private finish() {
-    const recorder: Recorder = (this.host ?? this.guest)!.recorder;
+    const recorder: Recorder = (this.trial ?? this.host ?? this.guest)!.recorder;
     const timeline = new Timeline(recorder.replay);
     const verdict: Verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : timeline.verdict;
-    this.match = { timeline, cast: this.cast, mine: this.mine, verdict };
+    this.match = { timeline, cast: this.cast, mine: this.mine, verdict, level: this.level, began: this.trial ? this.trialBegan : null };
+    if (!this.trial) this.original = this.match;
     if (this.guest) { this.world = this.guest.agreed; this.before = capture(this.world); }
     this.phase = 'over';
-    this.after = 0;
+    this.after = this.trial ? Infinity : 0;
     this.view.clear();
-    this.finished++;
     this.controls.stop();
+    // A second try is only for fun: it does not count for your profile, and your friends have nothing to do with it
+    if (this.trial) { this.trial = null; return; }
+    this.finished++;
     if (this.room?.hosting) this.room.finish();
   }
 
@@ -535,6 +612,8 @@ export class Session {
     const room = this.room?.view() ?? null;
     const status: Status = {
       phase: this.phase, paused: this.paused, mine: this.mine, eyes: this.eyes, cast: this.cast, room, finished: this.finished,
+      trial: this.trial ? { count: Math.max(0, Math.ceil(this.count)), copying: this.trial.copying, from: this.trial.from, real: [] }
+        : this.match?.began && this.phase !== 'play' ? { count: 0, copying: false, from: this.match.began.from, real: this.original!.timeline.end.players.map((q) => q.score) } : null,
       secondsLeft: Math.ceil((RULES.matchTicks - w.tick) / TICKS),
       scores: w.players.map((q) => q.score),
       me: p ? {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Bot, type BotLevel } from '../src/game/bot';
+import { REPEAT, SecondTry, startFrom } from '../src/game/secondtry';
 import { Timeline } from '../src/game/timeline';
 import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
@@ -288,6 +289,47 @@ describe('timeline', () => {
     for (const m of outs) {
       expect(line.at(m.tick - 1).players[m.who].out).toBeLessThanOrEqual(1); // still standing, or just coming back
       expect(line.at(m.tick).players[m.who].out).toBeGreaterThanOrEqual(RULES.outTicks - 1);
+    }
+  });
+});
+
+describe('a second try', () => {
+  const { replay } = playMatch(33, ['normal', 'hard', 'easy', 'normal']);
+  const line = new Timeline(replay);
+  const doing = (tick: number, who: number) => inputsAt(replay, tick)[who];
+
+  it('goes exactly like the real match for as long as you do the same', () => {
+    // From just after someone was crumpled, so that nothing is hit in the first moments
+    const from = startFrom(line, 700, 0);
+    const again = new SecondTry(line, from, 0, 'normal');
+    for (let i = 0; i < 200 && again.copying; i++) { again.advance(doing(again.world.tick, 0)); expect(fingerprint(again.world)).toBe(fingerprint(again.real)); }
+    expect(again.world.tick).toBeGreaterThan(from);
+  });
+
+  it('is a new future once you do something else, and an exact replay of its own that can be taken over again', () => {
+    const first = new SecondTry(line, startFrom(line, 900, 2), 2, 'normal');
+    const me = new Bot(77, 2, 'hard');
+    while (!first.world.over) first.advance(me.think(first.world));
+    expect(first.copying).toBe(false);
+    expect(fingerprint(first.world)).not.toBe(fingerprint(first.real));
+    const second = new Timeline(first.recorder.replay);
+    expect(second.verdict).toEqual({ exact: true });
+    expect(fingerprint(second.at(first.from))).toBe(fingerprint(line.at(first.from))); // the same past
+    const third = new SecondTry(second, startFrom(second, 1500, 1), 1, 'easy');
+    while (!third.world.over) third.advance(IDLE);
+    expect(verify(third.recorder.replay)).toEqual({ exact: true });
+    expect(new Timeline(replay).verdict).toEqual({ exact: true }); // the real match has not changed
+  });
+
+  it('others repeat their moves for four seconds at most, and never starts while you are crumpled', () => {
+    const t = new SecondTry(line, 600, 0, 'normal');
+    let steps = 0;
+    while (t.copying) { t.advance(IDLE); steps++; }
+    expect(steps).toBeLessThanOrEqual(REPEAT + 1);
+    for (let who = 0; who < 4; who++) for (let tick = 0; tick < line.length; tick += 37) {
+      const from = startFrom(line, tick, who);
+      expect(from).toBeLessThanOrEqual(tick);
+      expect(from === 0 || line.at(from).players[who].out === 0).toBe(true);
     }
   });
 });

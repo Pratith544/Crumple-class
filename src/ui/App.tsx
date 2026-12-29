@@ -9,6 +9,7 @@ import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby, People } from './Class';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
+import { Endings } from './WhatIf';
 import { Line } from './Line';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
 import { Touch } from './Touch';
@@ -93,6 +94,8 @@ export function App() {
 
   const start = useCallback(() => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.start(level, profile); }, [level, profile]);
   const room = status?.room ?? null;
+  // A second try is yours alone, even if the match it comes from was played with friends.
+  const online = status?.trial ? null : room;
   const enter = (code: string | null) => { forgetInvite(); session.current?.enter({ name: profile.name, look: profile.look }, code); };
   const startRoom = () => { (document.activeElement as HTMLElement | null)?.blur(); session.current?.startRoom(); };
   const leaveRoom = () => { session.current?.leaveRoom(); setPage('friends'); };
@@ -135,20 +138,23 @@ export function App() {
 
       {phase === 'play' && paused && (
         <Page>
-          <h2>{room ? 'Taking a break' : 'Paused'}</h2>
-          {room && <p>The match carries on without you.</p>}
-          {room?.hosting && room.people.length > 1 && <People room={room} remove={(n) => session.current?.removeFromRoom(n)} />}
+          <h2>{online ? 'Taking a break' : 'Paused'}</h2>
+          {online && <p>The match carries on without you.</p>}
+          {online && online.hosting && online.people.length > 1 && <People room={online} remove={(n) => session.current?.removeFromRoom(n)} />}
           <button className="main" onClick={(e) => { e.currentTarget.blur(); session.current?.pause(false); }}>Back to class</button>
+          {status?.trial && <button onClick={(e) => { e.currentTarget.blur(); session.current?.tryAgain(); }}>Start this moment again</button>}
           {settings}
           {touch && <FullScreen />}
           <Keys touch={touch} />
-          <button className="link" onClick={() => (room ? leaveRoom() : session.current?.menu())}>{!room ? 'Leave this match' : room.hosting ? 'Close the class for everyone' : 'Leave the class'}</button>
+          <button className="link" onClick={() => (status?.trial ? session.current?.showOriginal() : room ? leaveRoom() : session.current?.menu())}>{status?.trial ? 'Stop this second try' : !room ? 'Leave this match' : room.hosting ? 'Close the class for everyone' : 'Leave the class'}</button>
         </Page>
       )}
 
       {phase === 'over' && status && status.scene >= 0 && <Ending scene={status.scene} scores={status.scores} cast={cast} mine={status.mine} skip={() => session.current?.skipScenes()} />}
 
-      {phase === 'over' && status && status.scene < 0 && (
+      {phase === 'over' && status?.trial && <Page><Endings status={status} session={session.current!} watch={watch} /></Page>}
+
+      {phase === 'over' && status && !status.trial && status.scene < 0 && (
         <Page>
           <h2>{status.winner < 0 ? 'It’s a tie' : status.winner === status.mine ? 'Top of the class' : `${cast[status.winner]?.name} wins`}</h2>
           <ol className={cast.length > 6 ? 'marks many' : 'marks'}>
@@ -179,6 +185,7 @@ export function App() {
           </select></label>
           <div className="choice" role="group" aria-label="Speed">{SPEEDS.map((s) => <button key={s} aria-pressed={speed === s} onClick={() => changeSpeed(s)}>{s}×</button>)}</div>
           <button onClick={() => session.current?.leaveReplay()}>Close replay</button>
+          {!status.ended && <button className="main over" onClick={(e) => { e.currentTarget.blur(); session.current?.playFromHere(); }}>{status.eyes < 0 || status.eyes === status.mine ? 'Take over from here' : `Play on as ${cast[status.eyes]?.name}`}</button>}
         </div>
       )}
     </main>
@@ -296,6 +303,8 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
       )}
       {status.waiting ? <p className="hint" role="status">Waiting for the host…</p> : status.loose && !status.ended && <p className="hint">Click to look around with your mouse</p>}
       {replay && <strong className="stamp">Replay</strong>}
+      {status.trial && !replay && <strong className="stamp what">{status.trial.count > 0 ? 'What if' : status.trial.copying ? 'What if: everyone repeats their real moves' : 'What if: anything can happen now'}</strong>}
+      {status.trial && status.trial.count > 0 && <p key={status.trial.count} className="count" role="status">{status.trial.count}</p>}
     </div>
   );
 }

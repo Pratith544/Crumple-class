@@ -89,6 +89,9 @@ export class Sound {
     if (kind === 'star') { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, f, i === 5 ? 0.5 : 0.12, 0.12, 'triangle', i * 0.13)); for (let i = 0; i < 26; i++) this.hiss(0.03, 0.09, 1500 + (i % 5) * 300, 1100, 0.7 + i * 0.07); }
   }
 
+  /** Counts down to a second try. At 0 it starts. */
+  tick(count: number) { if (this.ready) this.tone(count > 0 ? 440 : 880, count > 0 ? 440 : 880, count > 0 ? 0.09 : 0.3, 0.14, 'triangle'); }
+
   /** The school bell, for the start and the end. */
   bell(length = 0.9) {
     if (!this.ready) return;

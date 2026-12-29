@@ -22,6 +22,7 @@ export function paperBox(w: number, h: number, d: number, m: THREE.Material | TH
 }
 
 const FLINCH = 0.55;
+const ICE = new THREE.Color('#a8deff');
 const starShape = (() => {
   const s = new THREE.Shape();
   for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + Math.PI / 2; const r = i % 2 ? 0.032 : 0.07; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r); }
@@ -158,6 +159,23 @@ export class Doodle {
       for (let i = 0; i < 4; i++) for (const side of [-1, 1]) { const point = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.15, 4), gold); point.position.set(-0.18 + i * 0.12, 0.58, side * 0.19); this.head.add(point); }
     }
   }
+
+  /** Makes this one see-through, with no name, nothing in its hands and no shadow: what you really did, next to what you do now. */
+  haunt() {
+    this.haunting = true;
+    const seen = new Map<THREE.Material, THREE.Material>();
+    const pale = (m: THREE.Material) => {
+      let copy = seen.get(m);
+      if (!copy) { copy = m === this.skin ? m : m.clone(); copy.transparent = true; copy.opacity = 0.62; copy.depthWrite = false; if (copy instanceof THREE.MeshLambertMaterial) { copy.color.lerp(ICE, 0.65); copy.emissive.set('#3f86b8'); } seen.set(m, copy); }
+      return copy;
+    };
+    this.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.LineSegments)) return;
+      o.castShadow = false;
+      o.material = Array.isArray(o.material) ? o.material.map(pale) : pale(o.material as THREE.Material);
+    });
+  }
+  private haunting = false;
 
   threw() { this.throwing = 0.24; }
   inked() { this.wet = 5; }
@@ -325,5 +343,6 @@ export class Doodle {
       this.arms[1].rotation.set(-2.15, 0, -0.55);
     }
     if (kind !== this.kind) { this.kind = kind; this.held.clear(); const s = supply(kind); s.scale.multiplyScalar(1.9); s.rotation.y = Math.PI; this.held.add(s); }
+    if (this.haunting) this.held.visible = this.stick.visible = this.tag.visible = false;
   }
 }

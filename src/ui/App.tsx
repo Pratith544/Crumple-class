@@ -8,8 +8,10 @@ import { CLASSROOM } from '../sim/room';
 import { DUSTER, PEN, REWARD, RULES, SUPPLIES } from '../sim/world';
 import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby, People } from './Class';
+import { Editor, useWhich } from './Editor';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
+import { loadLayout, saveLayout, spot, type Screen } from './layout';
 import { Endings, WhatIfs } from './WhatIf';
 import { Line } from './Line';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
@@ -51,6 +53,9 @@ export function App() {
   const [profile, setProfile] = useState(loadProfile);
   const [page, setPage] = useState<'home' | 'friends'>(invite ? 'friends' : 'home');
   const [failed, setFailed] = useState(false);
+  const [layout, setLayout] = useState(loadLayout);
+  const [editing, setEditing] = useState(false);
+  const screen = layout[useWhich()];
 
   useEffect(() => {
     let s: Session;
@@ -86,6 +91,8 @@ export function App() {
 
   const phase = status?.phase ?? 'menu';
   const paused = status?.paused ?? false;
+  // The next match of a class can begin while someone is still moving their buttons.
+  useEffect(() => setEditing(false), [phase, paused]);
 
   useEffect(() => {
     // While the mouse is captured, the browser uses Esc to release it, and that pauses the game.
@@ -116,10 +123,12 @@ export function App() {
     <main className={touch ? `${phase} fingers` : phase}>
       <canvas ref={canvas} role="img" aria-label="A classroom seen in 3D" />
 
-      {status && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.choose(i); } : undefined} />}
-      {phase === 'play' && !paused && !status?.ended && touch && <Touch key={status?.trial ? 'try' : 'match'} choking={(status?.me?.cough ?? 0) > 0} controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
+      {status && !editing && (phase === 'play' || phase === 'replay') && <Hud status={status} small={touch} screen={touch ? screen : undefined} replay={phase === 'replay'} onChoose={touch && phase === 'play' ? (i) => { session.current!.controls.choose(i); } : undefined} />}
+      {phase === 'play' && !paused && !status?.ended && touch && <Touch key={status?.trial ? 'try' : 'match'} screen={screen} choking={(status?.me?.cough ?? 0) > 0} controls={session.current!.controls} onPause={() => session.current?.pause(true)} />}
 
-      {phase === 'menu' && status && (
+      {editing && <Editor layout={layout} save={(l) => { setLayout(l); saveLayout(l); setEditing(false); }} close={() => setEditing(false)} />}
+
+      {phase === 'menu' && status && !editing && (
         <Page>
           {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} />
             : page === 'friends' ? <><Friends enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
@@ -133,14 +142,15 @@ export function App() {
                 </div>
                 <button onClick={() => setPage('friends')}>Play with friends</button>
                 {touch && <p className="small upright">Turn your phone sideways to see more of the room.</p>}
+                {touch && <button onClick={() => setEditing(true)}>Move the buttons</button>}
                 {touch && <FullScreen />}
-                <details><summary>How to play</summary><Keys touch={touch} /></details>
+                <details><summary>How to play</summary><Keys touch={touch} lefty={screen.stick.side === 'right'} /></details>
               </>
             )}
         </Page>
       )}
 
-      {phase === 'play' && paused && (
+      {phase === 'play' && paused && !editing && (
         <Page>
           <h2>{online ? 'Taking a break' : 'Paused'}</h2>
           {online && <p>The match carries on without you.</p>}
@@ -148,8 +158,9 @@ export function App() {
           <button className="main" onClick={(e) => { e.currentTarget.blur(); session.current?.pause(false); }}>Back to class</button>
           {status?.trial && <button onClick={(e) => { e.currentTarget.blur(); session.current?.tryAgain(); }}>Start this moment again</button>}
           {settings}
+          {touch && <button onClick={() => setEditing(true)}>Move the buttons</button>}
           {touch && <FullScreen />}
-          <Keys touch={touch} />
+          <Keys touch={touch} lefty={screen.stick.side === 'right'} />
           <button className="link" onClick={() => (status?.trial ? session.current?.showOriginal() : room ? leaveRoom() : session.current?.menu())}>{status?.trial ? 'Stop this second try' : !room ? 'Leave this match' : room.hosting ? 'Close the class for everyone' : 'Leave the class'}</button>
         </Page>
       )}
@@ -206,7 +217,7 @@ function Settings({ sensitivity, setSensitivity, sound, toggleSound, touch, aim,
     <div className="settings">
       <label htmlFor="speed">{touch ? 'Turning speed' : 'Mouse speed'}</label>
       <input id="speed" type="range" min={0.3} max={2.5} step={0.1} value={sensitivity} onChange={(e) => setSensitivity(Number(e.target.value))} />
-      {touch && <><span id="aim">Aim help</span><div className="choice" role="group" aria-labelledby="aim">{AIMS.map((a) => <button key={a.id} aria-pressed={aim === a.id} onClick={() => setAim(a.id)}>{a.name}</button>)}</div></>}
+      {touch && <div className="aims"><span id="aim">Aim help</span><div className="choice" role="group" aria-labelledby="aim">{AIMS.map((a) => <button key={a.id} aria-pressed={aim === a.id} onClick={() => setAim(a.id)}>{a.name}</button>)}</div></div>}
       <div className="toggles">
         <button onClick={() => setAutoReload(!autoReload)}>{autoReload ? 'Auto reload on' : 'Auto reload off'}</button>
         <button onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button>
@@ -227,11 +238,11 @@ function FullScreen() {
   return <button onClick={() => void (on ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})}>{on ? 'Leave full screen' : 'Full screen'}</button>;
 }
 
-function Keys({ touch }: { touch: boolean }) {
+function Keys({ touch, lefty }: { touch: boolean; lefty: boolean }) {
   if (touch) return (
     <dl className="keys">
-      <div><dt>Left thumb</dt><dd>drag to walk</dd></div>
-      <div><dt>Right thumb</dt><dd>drag to look, swipe fast to spin round</dd></div>
+      <div><dt>{lefty ? 'Right thumb' : 'Left thumb'}</dt><dd>drag to walk</dd></div>
+      <div><dt>{lefty ? 'Left thumb' : 'Right thumb'}</dt><dd>drag to look, swipe fast to spin round</dd></div>
       <div><dt>Throw</dt><dd>hold, and drag to aim</dd></div>
       <div><dt>Ruler</dt><dd>slap, or bat things back</dd></div>
       <div><dt>Bottom cards</dt><dd>choose what to throw. The last one is your reward for {RULES.streak} in a row: it fills the area with smoke, and nobody but you can throw in it</dd></div>
@@ -250,7 +261,7 @@ function Keys({ touch }: { touch: boolean }) {
   );
 }
 
-function Hud({ status, replay, small, onChoose }: { status: Status; small: boolean; replay: boolean; onChoose?: (slot: number) => void }) {
+function Hud({ status, replay, small, onChoose, screen }: { screen?: Screen; status: Status; small: boolean; replay: boolean; onChoose?: (slot: number) => void }) {
   const { me, eyes, cast } = status;
   // With many players, a phone only has room for the leaders and you.
   let rows = status.scores.map((_, i) => i);
@@ -266,7 +277,7 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
     <div className="hud">
       {me && me.cough === 2 && <div className={status.reward === DUSTER ? 'haze' : 'haze green'} aria-hidden="true" />}
       {me && me.cough > 0 && <p className="choke" role="status"><strong>{me.cough === 2 ? 'Cough! Cough!' : 'Phew…'}</strong>{me.cough === 2 ? 'You can’t throw in here. Get out of the smoke!' : 'Catching your breath'}</p>}
-      <ul className="register">
+      <ul className="register" style={screen && spot('scores', screen.scores)}>
         {rows.map((i) => <li key={i} className={i === eyes ? 'mine' : ''}><Who member={cast[i]} /><b>{status.scores[i]}</b></li>)}
       </ul>
       <time className={time <= 15 ? 'low' : ''}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</time>
@@ -276,11 +287,11 @@ function Hud({ status, replay, small, onChoose }: { status: Status; small: boole
         <>
           <div className={`cross${status.onTarget ? ' on' : ''}${me.slot === PEN ? ' wide' : ''}`} aria-hidden="true" />
           {reloading > 0 && <div className="reload"><span>{SUPPLIES[me.slot].reloading}…</span><i style={{ width: `${reloading * 100}%` }} /></div>}
-          <div className="health" role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
+          <div className="health" style={screen && spot('health', screen.health)} role="img" aria-label={`Health ${me.hp} of ${RULES.hp}`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6z" /></svg>
             <div><span className={me.hp <= 30 ? 'low' : me.hp <= 60 ? 'half' : ''} style={{ width: `${me.hp}%` }} /></div><b>{me.hp}</b>
           </div>
-          <ul className={me.cough > 0 ? 'supplies choking' : 'supplies'}>
+          <ul className={me.cough > 0 ? 'supplies choking' : 'supplies'} style={screen && spot('cards', screen.cards)}>
             {SUPPLIES.slice(0, REWARD).map((s, i) => (
               <li key={s.name} className={i === me.slot ? 'chosen' : ''} aria-current={i === me.slot} onPointerDown={onChoose && (() => onChoose(i))}>
                 <kbd>{i + 1}</kbd><SupplyIcon kind={i} /><span>{s.name}</span><b>{me.ammo[i]}</b>

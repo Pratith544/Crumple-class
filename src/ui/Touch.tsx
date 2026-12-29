@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Controls } from '../game/input';
 import { Button } from '../sim/world';
+import { spot, type Screen } from './layout';
 
 const REACH = 52;
 
-/** Thumb controls. The left side walks, the right side looks, and Throw can be dragged to keep aiming. */
-export function Touch({ controls, onPause, choking }: { choking: boolean; controls: Controls; onPause: () => void }) {
+/** Thumb controls. The side with the stick walks, the rest looks, and every button can be dragged to keep aiming. */
+export function Touch({ controls, onPause, choking, screen }: { screen: Screen; choking: boolean; controls: Controls; onPause: () => void }) {
   const stick = useRef<HTMLDivElement>(null);
   const walk = useRef<{ id: number; x: number; y: number } | null>(null);
   const looks = useRef(new Map<number, { x: number; y: number; at: number }>());
   const pads = useRef<HTMLDivElement>(null);
   const [ducking, setDucking] = useState(false);
+  const { size } = screen.stick;
+  const reach = REACH * size;
 
   useEffect(() => () => controls.letGo(), [controls]);
   // When something else takes the screen for a moment, such as a call, every button is let go. Duck has to show that.
@@ -30,9 +33,9 @@ export function Touch({ controls, onPause, choking }: { choking: boolean; contro
   const place = (x: number, y: number, dx: number, dy: number, on: boolean) => {
     const s = stick.current!;
     s.classList.toggle('on', on);
-    s.style.left = on ? `${x}px` : '';
-    s.style.top = on ? `${y}px` : '';
-    (s.firstChild as HTMLElement).style.transform = `translate(${dx}px, ${dy}px)`;
+    // While a thumb is on it, the stick is under the thumb. After that it goes back to its own place.
+    Object.assign(s.style, on ? { left: `${x}px`, top: `${y}px`, right: 'auto', bottom: 'auto', transform: `translate(-50%, -50%) scale(${size})`, transformOrigin: 'center' } : spot('stick', screen.stick));
+    (s.firstChild as HTMLElement).style.transform = `translate(${dx / size}px, ${dy / size}px)`;
   };
   const look = {
     begin: (e: React.PointerEvent) => { looks.current.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp }); },
@@ -60,8 +63,9 @@ export function Touch({ controls, onPause, choking }: { choking: boolean; contro
         onPointerDown={(e) => {
           capture(e);
           const box = e.currentTarget.getBoundingClientRect();
-          if (e.clientX - box.left < box.width * 0.42) {
-            // A new thumb on the left always takes over, even if the phone never said that the last one was lifted.
+          const across = screen.stick.side === 'right' ? box.right - e.clientX : e.clientX - box.left;
+          if (across < box.width * 0.42) {
+            // A new thumb on the walking side always takes over, even if the phone never said that the last one was lifted.
             looks.current.delete(e.pointerId);
             walk.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
             place(e.clientX - box.left, e.clientY - box.top, 0, 0, true);
@@ -73,21 +77,20 @@ export function Touch({ controls, onPause, choking }: { choking: boolean; contro
           let dx = e.clientX - w.x;
           let dy = e.clientY - w.y;
           const far = Math.hypot(dx, dy);
-          if (far > REACH) { dx *= REACH / far; dy *= REACH / far; }
+          if (far > reach) { dx *= reach / far; dy *= reach / far; }
           const box = e.currentTarget.getBoundingClientRect();
           place(w.x - box.left, w.y - box.top, dx, dy, true);
-          controls.walk(dx / REACH, dy / REACH);
+          controls.walk(dx / reach, dy / reach);
         }}
         onPointerUp={lift} onPointerCancel={lift}
       />
-      <div className="stick" ref={stick} aria-hidden="true"><i /></div>
-      <button className="pause" aria-label="Pause" onClick={onPause}><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
-      <div className="thumb">
-        <button className={choking ? 'throw choking' : 'throw'} {...hold(Button.throw)}>Throw</button>
-        <button className="slap" {...hold(Button.ruler)}>Ruler</button>
-        <button className="again" {...hold(Button.reload)}>Reload</button>
-        <button className="duck" aria-pressed={ducking} onPointerDown={(e) => { capture(e); look.begin(e); controls.press(Button.crouch, !ducking); setDucking(!ducking); }} onPointerMove={look.move} onPointerUp={look.end} onPointerCancel={look.end}>{ducking ? 'Stand' : 'Duck'}</button>
-      </div>
+      <div className="stick" ref={stick} style={spot('stick', screen.stick)} aria-hidden="true"><i /></div>
+      <button className="pause" style={spot('pause', screen.pause)} aria-label="Pause" onClick={onPause}><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button>
+      <button className={choking ? 'knob throw choking' : 'knob throw'} style={spot('throw', screen.throw)} {...hold(Button.throw)}>Throw</button>
+      {screen.second.on && <button className={choking ? 'knob throw second choking' : 'knob throw second'} style={spot('second', screen.second)} {...hold(Button.throw)}>Throw</button>}
+      <button className="knob slap" style={spot('slap', screen.slap)} {...hold(Button.ruler)}>Ruler</button>
+      <button className="knob again" style={spot('again', screen.again)} {...hold(Button.reload)}>Reload</button>
+      <button className="knob duck" style={spot('duck', screen.duck)} aria-pressed={ducking} onPointerDown={(e) => { capture(e); look.begin(e); controls.press(Button.crouch, !ducking); setDucking(!ducking); }} onPointerMove={look.move} onPointerUp={look.end} onPointerCancel={look.end}>{ducking ? 'Stand' : 'Duck'}</button>
     </div>
   );
 

@@ -73,22 +73,22 @@ main.replay .health, main.replay .supplies, main.replay .reload { bottom: 98px; 
 .fingers { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; --l: max(12px, env(safe-area-inset-left)); --r: max(12px, env(safe-area-inset-right)); --b: max(10px, env(safe-area-inset-bottom)); --t: max(8px, env(safe-area-inset-top)); }
 .fingers .page, .fingers .player { touch-action: pan-y; }
 .pads, .field { position: absolute; inset: 0; } .field { touch-action: none; }
-.pads { pointer-events: none; } .pads > *, .thumb button { pointer-events: auto; }
-.stick { position: absolute; left: calc(var(--l) + 76px); top: calc(100% - var(--b) - 84px); width: 116px; height: 116px; margin: -58px; border-radius: 50%; border: 3px solid #fffef9; background: #2b2d4233; opacity: 0.75; pointer-events: none !important; }
+.pads { pointer-events: none; } .pads > * { pointer-events: auto; }
+/* Where these are comes from layout.ts, because players can move them. */
+.stick { position: absolute; width: 116px; height: 116px; border-radius: 50%; border: 3px solid #fffef9; background: #2b2d4233; opacity: 0.75; pointer-events: none !important; }
 .stick i { position: absolute; inset: 29px; border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); } .stick.on { opacity: 1; }
-.pads .pause { position: absolute; right: var(--r); top: var(--t); width: 48px; height: 48px; padding: 9px; } .pause svg { display: block; fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
-.thumb { position: absolute; right: var(--r); bottom: var(--b); width: 176px; height: 176px; pointer-events: none !important; }
-.thumb button { position: absolute; width: 66px; height: 66px; padding: 0; border-radius: 50%; font-size: 14px; background: #fffef9e6; touch-action: none; }
-.thumb button:active, .thumb [aria-pressed="true"] { background: var(--ink); color: #fff; }
-.thumb .throw { right: 0; bottom: 0; width: 96px; height: 96px; font-size: 19px; background: var(--yellow); } .thumb .throw:active { background: #e8a900; color: var(--ink); }
-.thumb .slap { right: 106px; bottom: 0; } .thumb .again { right: 84px; bottom: 78px; } .thumb .duck { right: 4px; bottom: 106px; }
-.fingers .register { left: var(--l); top: var(--t); font-size: 13px; padding: 3px 2px; } .fingers .register li { grid-template-columns: 1fr 16px; gap: 5px; padding: 1px 4px; } .fingers .register .who { max-width: 116px; }
+.pause { position: absolute; width: 48px; height: 48px; padding: 9px; } .pause svg { display: block; fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
+.knob { position: absolute; width: 66px; height: 66px; padding: 0; border-radius: 50%; font-size: 14px; background: #fffef9e6; touch-action: none; }
+.knob:active, .knob[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.knob.throw { width: 96px; height: 96px; font-size: 19px; background: var(--yellow); } .knob.throw:active { background: #e8a900; color: var(--ink); }
+.knob.second { width: 72px; height: 72px; font-size: 15px; }
+.fingers .register { font-size: 13px; padding: 3px 2px; } .fingers .register li { grid-template-columns: 1fr 16px; gap: 5px; padding: 1px 4px; } .fingers .register .who { max-width: 116px; }
 .fingers time { top: var(--t); font-size: 30px; min-width: 84px; padding: 6px 10px 2px; border-width: 3px; }
 /* One line between the clock and the pause button, so it never covers the class. */
 .fingers .notes { top: calc(var(--t) + 9px); right: calc(var(--r) + 54px); } .fingers .notes li { max-width: calc(50vw - var(--r) - 106px); padding: 2px 4px; animation-duration: 2.6s; } .fingers .notes .who { padding: 0 4px; font-size: 10px; max-width: 96px; } .fingers .notes .who svg { width: 10px; } .fingers .notes b { font-size: 10px; } .fingers .using svg { width: 13px; height: 13px; }
-.fingers .supplies { left: 50%; right: auto; bottom: var(--b); transform: translateX(-50%); gap: 5px; } .fingers .supplies li { width: 54px; height: 56px; pointer-events: auto; }
+.fingers .supplies { gap: 5px; } .fingers .supplies li { width: 54px; height: 56px; pointer-events: auto; }
 .fingers .supplies span, .fingers .supplies kbd { display: none; } .fingers .supplies svg { width: 34px; justify-self: start; } .fingers .supplies .chosen { translate: 0 -4px; }
-.fingers .health { left: 50%; bottom: calc(var(--b) + 64px); transform: translateX(-50%); width: 231px; height: 26px; padding: 0 8px 0 6px; gap: 5px; } .fingers .health svg { width: 18px; } .fingers .health div { height: 14px; border-width: 2px; } .fingers .health b { font-size: 14px; min-width: 24px; }
+.fingers .health { width: 231px; height: 26px; padding: 0 8px 0 6px; gap: 5px; } .fingers .health svg { width: 18px; } .fingers .health div { height: 14px; border-width: 2px; } .fingers .health b { font-size: 14px; min-width: 24px; }
 .fingers .reload { bottom: calc(var(--b) + 96px); font-size: 13px; padding: 1px 10px 6px; }
 .fingers .stamp { top: calc(var(--t) + 52px); font-size: 13px; }
 main.fingers.replay .supplies, main.fingers.replay .health, main.fingers.replay .reload { display: none; }
@@ -96,7 +96,6 @@ main.fingers.replay .supplies, main.fingers.replay .health, main.fingers.replay 
 
 @media (orientation: portrait) {
   .fingers .notes { top: calc(var(--t) + 56px); right: var(--r); } .fingers .notes li { max-width: 62vw; }
-  .fingers .thumb { bottom: calc(var(--b) + 104px); } .fingers .stick { top: calc(100% - var(--b) - 176px); }
   .fingers .player { left: 8px; right: 8px; } .fingers .player .choice { flex: 1; }
 }
 /* A phone on its side: the page opens out into two columns. */
@@ -201,3 +200,16 @@ main.replay:not(.fingers) .health, main.replay:not(.fingers) .supplies { bottom:
 @media (prefers-reduced-motion: reduce) { .count { animation: none; } }
 .ifs { display: grid; gap: 6px; } .ifs h3 { margin: 4px 0 0; font: 26px/1 Schoolbell, cursive; } .ifs button { display: grid; justify-items: start; text-align: left; gap: 1px; padding: 6px 12px 7px; min-height: 44px; background: #fff0bd; } .ifs b { font-size: 15px; line-height: 1.25; } .ifs span { font-size: 13px; font-weight: 400; line-height: 1.3; }
 @media (max-height: 480px) and (min-width: 560px) { .page > .marks { align-self: start; } }
+/* Moving the buttons */
+.editor { position: absolute; inset: 0; z-index: 3; background: linear-gradient(#2b2d4266, #2b2d4266), repeating-linear-gradient(#fff2 0 1px, #0000 1px 32px), repeating-linear-gradient(90deg, #fff2 0 1px, #0000 1px 32px); touch-action: none; }
+.editor .safe { position: absolute; inset: var(--t) var(--r) var(--b) var(--l); pointer-events: none; }
+.part { position: absolute; touch-action: none; cursor: grab; border-radius: 10px; outline: 2px dashed #fffef9b0; outline-offset: 3px; } .part.chosen { outline: 3px solid var(--yellow); z-index: 1; }
+.part > * { pointer-events: none; } .part .stick, .part .knob, .part .pause, .part .supplies, .part .health, .part .register { position: static; } .part .knob { display: grid; place-content: center; font-weight: 700; border: 2px solid var(--ink); }
+.part .pause { background: #fff; border: 2px solid var(--ink); border-radius: 8px; } .part .stick { opacity: 1; position: relative; } .part .supplies li { pointer-events: none; }
+.part.missing { display: grid; place-content: center; text-align: center; border-radius: 50%; opacity: 0.85; } .part .add { color: #fff; font-weight: 700; font-size: 13px; line-height: 1.2; text-shadow: 0 1px 3px #000; }
+.panel { position: absolute; z-index: 2; left: 50%; top: calc(var(--t) + 2px); transform: translateX(-50%); width: min(310px, calc(100% - 24px)); display: grid; gap: 4px; padding: 6px 12px 10px; background: var(--paper); border-radius: 10px; box-shadow: 0 10px 28px -8px #20304ab0; } .panel.low { top: auto; bottom: calc(var(--b) + 2px); }
+.panel .which { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; text-align: center; font-size: 17px; } .which button { padding: 0; border: 0; background: none; font-size: 28px; line-height: 1; min-height: 38px; }
+.sliders { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; align-items: center; font-weight: 700; font-size: 14px; } .sliders input { width: 100%; height: 30px; margin: 0; accent-color: var(--ink); }
+.panel p { min-height: 18px; line-height: 1.25; font-size: 13px; text-align: center; } .panel .ends { display: flex; gap: 8px; } .ends button { flex: 1; padding-inline: 6px; } .panel button { min-height: 40px; }
+@media (orientation: portrait) { .panel { top: 27%; } .panel.low { bottom: 30%; } }
+.aims { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; } .aims button { padding-inline: 4px; font-size: 15px; }

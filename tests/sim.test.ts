@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Bot, type BotLevel } from '../src/game/bot';
 import { REPEAT, SecondTry, startFrom } from '../src/game/secondtry';
 import { Timeline } from '../src/game/timeline';
+import { whatIfs } from '../src/game/whatif';
 import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
 import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
 import { step, type GameEvent } from '../src/sim/step';
-import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, type Input } from '../src/sim/world';
+import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, TICKS, type Input } from '../src/sim/world';
 
 function playMatch(seed: number, levels: BotLevel[]) {
   const w = createWorld(seed, levels.length);
@@ -330,6 +331,29 @@ describe('a second try', () => {
       const from = startFrom(line, tick, who);
       expect(from).toBeLessThanOrEqual(tick);
       expect(from === 0 || line.at(from).players[who].out === 0).toBe(true);
+    }
+  });
+});
+
+describe('what if', () => {
+  it('suggests up to three moments that can really be played, for all kinds of matches', () => {
+    for (let seed = 50; seed < 58; seed++) {
+      const { replay, w } = playMatch(seed, ['easy', 'normal', 'hard', 'normal']);
+      const line = new Timeline(replay);
+      const cast = w.players.map((_, i) => ({ name: `P${i}`, look: i, bot: i > 0 }));
+      for (let me = 0; me < 4; me++) {
+        const list = whatIfs(line, cast, me);
+        expect(list.length).toBeGreaterThan(0);
+        expect(list.length).toBeLessThanOrEqual(3);
+        for (const { tick, who, ask, why } of list) {
+          expect(ask + why).not.toMatch(/undefined|NaN/);
+          const from = startFrom(line, tick, who);
+          expect(line.length - from).toBeGreaterThanOrEqual(TICKS);
+          expect(line.at(from).players[who].out).toBe(0);
+        }
+        // The first is about you, not about someone else, whenever you were crumpled at all
+        if (line.marks.some((m) => m.type === 'out' && m.who === me && m.tick > 300 && m.tick < line.length - 600)) expect(list[0].who).toBe(me);
+      }
     }
   });
 });

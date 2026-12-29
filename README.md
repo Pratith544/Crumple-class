@@ -73,6 +73,15 @@ The game works in a phone's browser, upright or on its side. The left thumb walk
 `src/ui/Touch.tsx` holds the buttons and `src/game/aim.ts` the gentle aim help that only touch screens get.
 To try a copy you are changing, run `npm run dev -- --host` and open the address it shows on a phone on the same Wi-Fi.
 
+## Playing a different future
+
+A replay holds only what everyone pressed, so any moment can be rebuilt exactly, and played on from.
+
+- `src/game/timeline.ts` makes every moment quick to reach: it plays the match once and keeps a copy every five seconds.
+- `src/game/secondtry.ts` plays on from a moment with one person doing something else. The others repeat their real moves for up to four seconds (`REPEAT`), or until you hit someone, and then bots take over. The real match runs along next to it, for the see-through copy of you.
+- `src/game/whatif.ts` picks the moments that the results page suggests.
+- A second try is recorded from the first second of the match, so it is an ordinary replay: it is checked, can be watched, and can be taken over again.
+
 ## Safety
 
 - The relay (`api/ws.js`) is open to the internet, so nothing that arrives may stop it. It limits how much one connection may send and how many connections and classes one internet address may have. The numbers are at the top of the file.

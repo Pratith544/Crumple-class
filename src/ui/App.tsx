@@ -9,7 +9,7 @@ import { Cheer } from './Cheer';
 import { forgetInvite, Friends, invite, Lobby, People } from './Class';
 import { Ending, FATE } from './Ending';
 import { SupplyIcon } from './icons';
-import { Endings } from './WhatIf';
+import { Endings, WhatIfs } from './WhatIf';
 import { Line } from './Line';
 import { loadProfile, ProfileCard, saveProfile } from './Profile';
 import { Touch } from './Touch';
@@ -101,7 +101,7 @@ export function App() {
   const leaveRoom = () => { session.current?.leaveRoom(); setPage('friends'); };
   const cast = status?.cast ?? [];
   const changeSpeed = (s: number) => { setSpeed(s); session.current?.setSpeed(s); };
-  const watch = () => { changeSpeed(1); session.current?.watch(); };
+  const watch = (from = 0) => { changeSpeed(1); session.current?.watch(from); };
   const toggleSound = () => { const s = session.current!.sound; s.on = !sound; s.wake(); setSound(!sound); };
   const fates = fatesOf(status?.scores ?? []);
   const settings = <Settings sensitivity={sensitivity} setSensitivity={setSensitivity} sound={sound} toggleSound={toggleSound} touch={touch} autoReload={autoReload} setAutoReload={setAutoReload} />;
@@ -166,7 +166,8 @@ export function App() {
             : room.state === 'closed' ? <p role="alert">{room.problem}</p>
               : room.hosting ? <button className="main" onClick={startRoom}>Start the next match</button>
                 : <p role="status">Waiting for {room.people.find((p) => p.host)?.name ?? 'the host'} to start the next match.</p>}
-          <button onClick={watch}>Watch the replay</button>
+          <WhatIfs session={session.current!} match={status.finished} />
+          <button onClick={() => watch()}>Watch the replay</button>
           {room?.state === 'open' ? <button className="link" onClick={() => session.current?.menu()}>Back to the class</button>
             : <button className="link" onClick={() => (room ? leaveRoom() : session.current?.menu())}>Back to the start</button>}
           {status.verdict && (status.verdict.exact
@@ -177,7 +178,7 @@ export function App() {
 
       {phase === 'replay' && status && (
         <div className="player" role="group" aria-label="Replay controls">
-          {status.ended ? <button className="main" onClick={watch}>Watch again</button>
+          {status.ended ? <button className="main" onClick={() => watch()}>Watch again</button>
             : <button className="main" onClick={() => session.current?.pause(!paused)}>{paused ? 'Play' : 'Pause'}</button>}
           <Line session={session.current!} status={status} />
           <label>See through <select value={status.eyes} onChange={(e) => session.current?.look(Number(e.target.value))}>

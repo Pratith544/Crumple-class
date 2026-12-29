@@ -16,6 +16,7 @@ import { Sound } from './sound';
 import { SecondTry, startFrom } from './secondtry';
 import { Timeline, type Mark } from './timeline';
 import { shouldTopUp } from './topup';
+import { whatIfs, type WhatIf } from './whatif';
 
 /** A finished match, ready to be watched. */
 export interface Match {
@@ -338,6 +339,10 @@ export class Session {
 
   /** Plays on from the moment the replay is at, as whoever you are watching. */
   playFromHere() { if (this.phase === 'replay' && this.match) this.tryFrom(this.match, this.world.tick, this.eyes < 0 ? this.match.mine : this.eyes); }
+
+  /** Moments of the finished match that are worth another try. */
+  whatIfs(): WhatIf[] { return this.match ? whatIfs(this.match.timeline, this.match.cast, this.match.mine) : []; }
+  tryWhatIf({ tick, who }: WhatIf) { if (this.match) this.tryFrom(this.match, tick, who); }
 
   /** The same moment once more. */
   tryAgain() {

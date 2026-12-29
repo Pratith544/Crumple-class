@@ -199,3 +199,5 @@ main.replay:not(.fingers) .health, main.replay:not(.fingers) .supplies { bottom:
 .player .over { margin-left: auto; }
 @media (max-height: 480px) { .count { font-size: 88px; } }
 @media (prefers-reduced-motion: reduce) { .count { animation: none; } }
+.ifs { display: grid; gap: 6px; } .ifs h3 { margin: 4px 0 0; font: 26px/1 Schoolbell, cursive; } .ifs button { display: grid; justify-items: start; text-align: left; gap: 1px; padding: 6px 12px 7px; min-height: 44px; background: #fff0bd; } .ifs b { font-size: 15px; line-height: 1.25; } .ifs span { font-size: 13px; font-weight: 400; line-height: 1.3; }
+@media (max-height: 480px) and (min-width: 560px) { .page > .marks { align-self: start; } }

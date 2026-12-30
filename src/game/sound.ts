@@ -11,8 +11,14 @@ export class Sound {
   private ear = { x: 0, y: 0 };
 
   /** Browsers only allow sound after a click or key press. */
-  wake() {
-    try { this.a ??= new AudioContext(); void this.a.resume(); } catch { this.on = false; }
+  async wake() {
+    try { this.a ??= new AudioContext(); await this.a.resume(); } catch { /* no sound now, but the next tap tries again */ }
+  }
+
+  /** The bell for the start of a match. Turning the sound on can take a moment, so it waits for that, but not until it would be odd. */
+  start() {
+    const asked = performance.now();
+    void this.wake().then(() => setTimeout(() => { if (performance.now() - asked < 3000) this.bell(); }, 60));
   }
 
   /** A phone call, or another app, can stop our sound. Call this now and then to get it back. */

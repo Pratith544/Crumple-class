@@ -24,7 +24,7 @@ function draws(): boolean { try { return document.createElement('canvas').getCon
 export function Check() {
   const [relay, setRelay] = useState<number | null | undefined>();
   const [direct, setDirect] = useState<number | null | undefined>();
-  useEffect(() => { void attempt('relay').then(setRelay); void attempt('direct').then(setDirect); }, []);
+  useEffect(() => { void attempt('relay').catch(() => null).then(setRelay); void attempt('direct').catch(() => null).then(setDirect); }, []);
   const say = (n: number | null | undefined) => (n === undefined ? 'Checking…' : n === null ? 'Not working' : `Working, ${n} ms`);
   const [graphics] = useState(draws);
   const done = relay !== undefined && direct !== undefined;

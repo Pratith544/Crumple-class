@@ -30,12 +30,12 @@ export const capture = (w: World): Moment => ({
   flying: new Map(w.flying.map((f) => [keyOf(f), [f.x, f.y, f.z]])),
 });
 
-/** Draws the classroom. It reads the world and never changes it. */
 /** Some laptops refuse the best picture, but can still draw a simpler one. */
 function startGraphics(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
   try { return new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); } catch { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' }); }
 }
 
+/** Draws the classroom. It reads the world and never changes it. */
 export class View {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -76,6 +76,8 @@ export class View {
 
   constructor(private canvas: HTMLCanvasElement, private calm: boolean) {
     this.renderer = startGraphics(canvas);
+    canvas.addEventListener('webglcontextlost', this.gone);
+    canvas.addEventListener('webglcontextrestored', this.returned);
     this.renderer.shadowMap.enabled = true;
     this.renderer.autoClear = false;
     this.scene.background = new THREE.Color('#a9dcf5');
@@ -148,7 +150,17 @@ export class View {
   private look: number[] = [];
   private shirt(who: number) { return SHIRTS[this.cast[who]?.look ?? 0]; }
 
-  destroy() { this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  /** The browser has taken the graphics away, as phones do when they run out of memory. Three.js carries on if they come back. */
+  lost = false;
+  private gone = () => { this.lost = true; };
+  private returned = () => { this.lost = false; };
+
+  destroy() {
+    this.canvas.removeEventListener('webglcontextlost', this.gone);
+    this.canvas.removeEventListener('webglcontextrestored', this.returned);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
 
   resize() {
     const w = this.canvas.clientWidth || 1;

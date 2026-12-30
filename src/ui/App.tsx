@@ -59,13 +59,20 @@ export function App() {
   const [profile, setProfile] = useState(loadProfile);
   const [page, setPage] = useState<'home' | 'friends'>(invite ? 'friends' : 'home');
   const [failed, setFailed] = useState(false);
+  const [broken, setBroken] = useState<Error | null>(null);
+  if (broken) throw broken; // `Safe` shows what to do
   const [layout, setLayout] = useState(loadLayout);
   const [editing, setEditing] = useState(false);
   const screen = layout[useWhich()];
 
   useEffect(() => {
     let s: Session;
-    try { s = new Session(canvas.current!, setStatus); } catch { setFailed(true); return; }
+    try { s = new Session(canvas.current!, setStatus, setBroken); } catch (e) {
+      console.error(e);
+      // Only blame the graphics if it was the graphics
+      if (/webgl/i.test(String(e))) setFailed(true); else setBroken(e instanceof Error ? e : new Error(String(e)));
+      return;
+    }
     session.current = s;
     if (import.meta.env.DEV) Object.assign(window, { session: s });
     return () => { s.destroy(); session.current = null; };

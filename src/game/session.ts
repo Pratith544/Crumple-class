@@ -136,6 +136,9 @@ export class Session {
   private finished = 0;
   private won = 0;
   private crumpled = 0;
+  /** Pictures in a row that could not be drawn, and seconds without any graphics. */
+  private failures = 0;
+  private dark = 0;
   private sent = '';
   /** Host: the first step not sent yet. Guest: presses not sent yet, and when missing steps were last asked for. */
   private sentUpTo = 0;
@@ -151,7 +154,7 @@ export class Session {
   private watcher: ResizeObserver;
   private ticker: Worker | null = null;
 
-  constructor(canvas: HTMLCanvasElement, private onStatus: (s: Status) => void) {
+  constructor(canvas: HTMLCanvasElement, private onStatus: (s: Status) => void, private onBroken: (why: Error) => void = () => {}) {
     this.view = new View(canvas, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.controls = new Controls(canvas, () => this.pause(true));
     this.gyro = new Gyro(this.controls);
@@ -197,7 +200,7 @@ export class Session {
       // A background tab draws nothing and slows its timers down, but a worker's timer keeps its pace.
       try {
         this.ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'], { type: 'text/javascript' })));
-        this.ticker.onmessage = () => { if (document.hidden) this.run(performance.now(), false); };
+        this.ticker.onmessage = () => { if (document.hidden) this.attempt(performance.now(), false); };
       } catch { /* the match goes on when they come back */ }
     } else if (!document.hidden) { this.ticker?.terminate(); this.ticker = null; }
   };
@@ -238,8 +241,7 @@ export class Session {
     this.begin(seed, cast, 'play', mine, this.host?.world ?? this.guest!.world);
     this.controls.face(this.world.players[mine].yaw);
     this.controls.start();
-    this.sound.wake();
-    setTimeout(() => this.sound.bell(), 60);
+    this.sound.start();
   }
 
   // ---------------------------------------------------------------- Playing with friends
@@ -455,8 +457,19 @@ export class Session {
 
   private loop = (now: number) => {
     this.frame = requestAnimationFrame(this.loop);
-    this.run(now, true);
+    this.attempt(now, true);
   };
+
+  /** One bad picture can pass unseen. If they keep failing, the game has stopped, and the player should hear about it. */
+  private attempt(now: number, drawing: boolean) {
+    try {
+      this.run(now, drawing);
+      this.failures = 0;
+    } catch (e) {
+      if (this.failures++ === 0) console.error(e);
+      if (this.failures === 30) this.onBroken(e instanceof Error ? e : new Error(String(e)));
+    }
+  }
 
   private run(now: number, drawing: boolean) {
     // After a long gap, such as a hidden tab, carry on from here and don't race to catch up.
@@ -474,6 +487,9 @@ export class Session {
     this.follow()?.grow(40);
     this.teach(seconds);
     if (!drawing) return;
+    // Browsers can take the graphics away, and usually give them back within a second
+    this.dark = this.view.lost ? this.dark + seconds : 0;
+    if (this.dark > 5) { this.dark = 0; this.onBroken(new Error('The browser stopped drawing in 3D.')); return; }
     const live = this.phase === 'play' && !this.world.over;
     if (guest && this.phase === 'play') {
       guest.smooth(seconds);

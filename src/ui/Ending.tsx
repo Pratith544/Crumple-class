@@ -15,7 +15,7 @@ export function Ending({ scene, scores, cast, mine, skip }: { scene: number; sco
   const many = me || named.length > 1;
   const says = {
     angry: ['WHO did this to my classroom?!', 'The teacher is back.'],
-    homework: [scores[who[0]] === 0 ? 'Three minutes, and NOBODY studied?!' : 'Do ALL of this by tomorrow!', `${names} came first with ${scores[who[0]]} crumpled and ${many ? 'are' : 'is'} buried in homework.`],
+    homework: [scores[who[0]] === 0 ? 'All that time, and NOBODY studied?!' : 'Do ALL of this by tomorrow!', `${names} came first with ${scores[who[0]]} crumpled and ${many ? 'are' : 'is'} buried in homework.`],
     chicken: ['And YOU! Class chicken until the bell!', `${names} came second. Bawk. Sob. Bawk.`],
     warning: ['This is your LAST warning!', `${names} got off with a warning.`],
     star: ['Finally! Somebody who behaves!', `${names} made the least trouble and ${many ? 'get' : 'gets'} a gold star.`],

@@ -6,7 +6,6 @@ import type { GyroMode, GyroState } from '../game/gyro';
 import { fatesOf, ranked } from '../game/fates';
 import { Session, type Note, type Status } from '../game/session';
 import { lastClass } from '../net/last';
-import { CLASSROOM } from '../sim/room';
 import { DUSTER, PEN, REWARD, RULES, SUPPLIES } from '../sim/world';
 import { Cheer } from './Cheer';
 import { Away, canGoOnline, forgetInvite, Friends, hasInvite, invite, Lobby, People } from './Class';
@@ -146,11 +145,11 @@ export function App() {
 
       {phase === 'menu' && status && !editing && (
         <Page>
-          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots) => session.current?.setUpRoom(l, bots)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} retry={retry} carryOn={carryOn} />
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots, seconds) => session.current?.setUpRoom(l, bots, seconds)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} retry={retry} carryOn={carryOn} />
             : page === 'friends' ? <><Friends extra={lastButton} enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>
-                <p>The teacher is out for three minutes. Crumple {CLASSROOM.win} classmates before the bell.</p>
+                <p>The teacher is out for three minutes. Whoever crumples the most classmates before the bell wins.</p>
                 <ProfileCard profile={profile} change={setProfile} />
                 {lastButton}
                 <button className="main" onClick={start}>Play against bots</button>

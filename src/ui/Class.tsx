@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BotLevel } from '../game/bot';
 import { MOST } from '../game/cast';
 import { ROOMS, roomFor } from '../sim/room';
+import { LENGTH } from '../sim/world';
 import { cleanCode, type RoomView } from '../net/room';
 import { portrait } from '../view/papers';
 
@@ -50,6 +51,9 @@ export function Friends({ enter, back, extra }: { extra: React.ReactNode; enter:
   );
 }
 
+const written = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const spoken = (s: number) => (s === 60 ? '1 minute' : `${s % 60 ? s / 60 : Math.floor(s / 60)} minutes`);
+
 export function People({ room, remove }: { room: RoomView; remove: (n: number) => void }) {
   return (
     <ul className="people">
@@ -65,7 +69,7 @@ export function People({ room, remove }: { room: RoomView; remove: (n: number) =
 }
 
 export function Lobby({ room, levels, setUp, start, leave, lock, remove, retry, carryOn }: { retry: () => void; carryOn: () => void;
-  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number) => void;
+  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number, seconds?: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number) => void;
 }) {
   const [copied, setCopied] = useState('');
   const link = `${location.origin}${location.pathname}?class=${room.code}`;
@@ -107,6 +111,14 @@ export function Lobby({ room, levels, setUp, start, leave, lock, remove, retry, 
           <button onClick={send}>Invite friends</button>
           {copied && <p className="small copied" role="status">{copied}</p>}
           <div className="bots">
+            <span id="length">Match length</span>
+            <div className="stepper" role="group" aria-labelledby="length">
+              <button aria-label="Shorter" disabled={room.seconds <= LENGTH.shortest} onClick={() => setUp(room.level, bots, room.seconds - LENGTH.by)}>−</button>
+              <output aria-live="polite" aria-label={spoken(room.seconds)}>{written(room.seconds)}</output>
+              <button aria-label="Longer" disabled={room.seconds >= LENGTH.longest} onClick={() => setUp(room.level, bots, room.seconds + LENGTH.by)}>+</button>
+            </div>
+          </div>
+          <div className="bots">
             <span id="bots">Bots</span>
             <div className="stepper" role="group" aria-labelledby="bots">
               <button aria-label="One bot fewer" disabled={bots === 0} onClick={() => setUp(room.level, bots - 1)}>−</button>
@@ -117,10 +129,10 @@ export function Lobby({ room, levels, setUp, start, leave, lock, remove, retry, 
           {bots > 0 && <div className="choice" role="group" aria-label="How good the bots are">
             {levels.map((l) => <button key={l.id} aria-pressed={room.level === l.id} onClick={() => setUp(l.id, bots)}>{l.name}</button>)}
           </div>}
-          <p className="small">{room.total < 2 ? 'One against one as soon as a friend joins,' : `${room.total} playing`} in the <b>{map.name.toLowerCase()}</b>, first to {map.win}.{map === ROOMS[0] ? ' With 7 or more, you move to the science lab.' : ''}</p>
+          <p className="small">{room.total < 2 ? 'One against one as soon as a friend joins,' : `${room.total} playing`} in the <b>{map.name.toLowerCase()}</b>. Most crumples wins.{room.total === 5 || room.total === 6 ? ' With 7 or more, you move to the science lab.' : ''}</p>
           <button className="main" disabled={room.total < 2} onClick={start}>{room.total < 2 ? 'Waiting for a friend to join…' : 'Start the paper fight'}</button>
         </>
-      ) : !room.away && <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`}</p>}
+      ) : !room.away && <p role="status">{room.playing ? 'A match is on, and every place is taken. You will be in the next one.' : `Waiting for ${host} to start.`} {!room.playing && `Matches last ${spoken(room.seconds)}.`}</p>}
       {room.hosting && people > 1 && <button onClick={() => lock(!room.locked)}>{room.locked ? 'Locked: let new people in' : 'Lock the class: nobody new'}</button>}
       <button className="link" onClick={leave}>{room.hosting && people === 1 ? 'Close the class' : 'Leave the class'}</button>
       {room.hosting && people > 1 && <p className="small">If you leave, {room.people[1].name} becomes the host.</p>}

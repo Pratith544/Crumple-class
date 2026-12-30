@@ -3,7 +3,7 @@ import type { Member } from '../game/cast';
 import { M } from '../sim/maths';
 import { inputsAt, Recorder } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, cloneWorld, createWorld, IDLE, RULES, type Input, type World } from '../sim/world';
+import { Button, cloneWorld, createWorld, IDLE, LENGTH, type Input, type World } from '../sim/world';
 
 /*
  * How online play works
@@ -29,9 +29,9 @@ export class HostMatch {
   private bots: (Bot | null)[];
   private remotes = new Map<number, Remote>();
 
-  constructor(private seed: number, cast: Member[], private level: BotLevel) {
-    this.world = createWorld(seed, cast.length);
-    this.recorder = new Recorder(seed, cast.length);
+  constructor(private seed: number, cast: Member[], private level: BotLevel, seconds = LENGTH.usual) {
+    this.world = createWorld(seed, cast.length, seconds);
+    this.recorder = new Recorder(seed, cast.length, seconds);
     this.bots = cast.map((c, i) => (c.bot ? new Bot(seed + i, i, level) : null));
     cast.forEach((c, i) => { if (i > 0 && !c.bot) this.remotes.set(i, { waiting: new Map(), held: { ...IDLE, yaw: this.world.players[i].yaw }, newest: -1, heard: 0, early: true }); });
   }
@@ -117,9 +117,9 @@ export class GuestMatch {
   /** Steps still to gain (or lose, below zero) so that presses reach the host just in time. */
   private owed = 0;
 
-  constructor(seed: number, players: number, readonly me: number) {
-    this.agreed = createWorld(seed, players);
-    this.recorder = new Recorder(seed, players);
+  constructor(seed: number, players: number, readonly me: number, seconds = LENGTH.usual) {
+    this.agreed = createWorld(seed, players, seconds);
+    this.recorder = new Recorder(seed, players, seconds);
     this.world = cloneWorld(this.agreed);
     this.previous = cloneWorld(this.agreed);
     this.latest = this.agreed.players.map((p) => ({ ...IDLE, yaw: p.yaw }));
@@ -153,7 +153,7 @@ export class GuestMatch {
 
   receive(from: number, steps: Input[][], margin: number) {
     // Something is wrong with these: too many or too few players, or steps from after the end of the match.
-    if (from + steps.length > RULES.matchTicks + 1 || steps.some((s) => s.length !== this.agreed.players.length)) return;
+    if (from + steps.length > this.agreed.ends + 1 || steps.some((s) => s.length !== this.agreed.players.length)) return;
     steps.forEach((inputs, i) => { if (from + i >= this.agreed.tick) this.news.set(from + i, inputs); });
     if (margin === UNKNOWN || this.settle > 0) return;
     this.margins.push(margin);

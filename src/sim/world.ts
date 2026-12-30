@@ -63,8 +63,12 @@ export const SUPPLIES: Supply[] = [
   { name: 'Flask', amount: 3, wait: 30, reload: 0, reloading: '', damage: 0, speed: perStep(14), gravity: 120, radius: metres(0.09), slim: metres(0.025), bounces: 0, life: 240, parts: 3 },
 ];
 
+/** How long a match can be, in seconds. Only the bell ends it, and whoever crumpled the most by then has won. */
+export const LENGTH = { shortest: 60, usual: 180, longest: 300, by: 30 };
+/** Any number, such as one from another computer, turned into a length that a match can have. */
+export const matchLength = (seconds: unknown) => (typeof seconds === 'number' && Number.isFinite(seconds) ? Math.max(LENGTH.shortest, Math.min(LENGTH.longest, Math.round(seconds / LENGTH.by) * LENGTH.by)) : LENGTH.usual);
+
 export const RULES = {
-  matchTicks: 180 * TICKS,
   hp: 100,
   radius: metres(0.3),
   height: metres(1.62),
@@ -138,7 +142,7 @@ export interface Flying {
 export interface World {
   /** Which map: a place in ROOMS. */
   room: number;
-  tick: number; rng: number; nextId: number;
+  tick: number; /** The step at which the bell rings. */ ends: number; rng: number; nextId: number;
   players: Player[]; flying: Flying[]; clouds: Cloud[];
   lunch: number; lunchIn: number;
   over: boolean; winner: number;
@@ -147,10 +151,10 @@ export interface World {
 /** Everything filled up, with this many rewards. */
 export const fullBelt = (rewards: number) => [...SUPPLIES.slice(0, REWARD).map((k) => k.amount), rewards];
 
-export function createWorld(seed: number, players: number): World {
+export function createWorld(seed: number, players: number, seconds = LENGTH.usual): World {
   const room = roomFor(players);
   return {
-    room, tick: 0, rng: seed | 0, nextId: 1, flying: [], clouds: [], lunch: -1, lunchIn: RULES.lunchEvery, over: false, winner: -1,
+    room, tick: 0, ends: seconds * TICKS, rng: seed | 0, nextId: 1, flying: [], clouds: [], lunch: -1, lunchIn: RULES.lunchEvery, over: false, winner: -1,
     players: ROOMS[room].spawns.slice(0, players).map((s) => ({
       x: s.x, y: s.y, vx: 0, vy: 0, yaw: s.yaw, pitch: 0, hp: RULES.hp, score: 0, streak: 0, slot: 0,
       ammo: fullBelt(0), reload: Array<number>(SLOTS).fill(0), wait: 0, swing: 0, struck: false, crouch: 0,
@@ -184,7 +188,7 @@ export function fingerprint(w: World): number {
       h = Math.imul(h ^ (n >> 16), 0x01000193);
     }
   };
-  add(w.tick, w.rng, w.nextId, w.lunch, w.lunchIn, w.over ? 1 : 0, w.winner, w.flying.length);
+  add(w.tick, w.ends, w.rng, w.nextId, w.lunch, w.lunchIn, w.over ? 1 : 0, w.winner, w.flying.length);
   for (const p of w.players)
     add(p.x, p.y, p.vx, p.vy, p.yaw, p.pitch, p.hp, p.score, p.streak, p.slot, ...p.ammo, ...p.reload, p.wait, p.swing, p.struck ? 1 : 0, p.crouch, p.out, p.shield, p.cough);
   for (const c of w.clouds) add(c.x, c.y, c.kind, c.owner, c.left);

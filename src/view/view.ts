@@ -331,7 +331,7 @@ export class View {
 
     this.lunch.visible = w.lunch >= 0;
     if (w.lunch >= 0) { const s = ROOMS[w.room].lunch[w.lunch]; this.lunch.position.set(s.x / M, 0.5 + Math.sin(this.time * 2.6) * 0.06, s.y / M); this.lunch.rotation.y = this.time * 1.4; }
-    const left = Math.max(0, RULES.matchTicks - w.tick) / TICKS;
+    const left = Math.max(0, w.ends - w.tick) / TICKS;
     this.room.minuteHand.rotation.z = (left / 3600) * Math.PI * 2;
     this.room.secondHand.rotation.z = (Math.ceil(left) / 60) * Math.PI * 2;
     this.bits.move(seconds, this.camera.position);

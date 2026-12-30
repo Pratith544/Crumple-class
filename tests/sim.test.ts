@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { Bot, type BotLevel } from '../src/game/bot';
 import { REPEAT, SecondTry, startFrom } from '../src/game/secondtry';
 import { Timeline } from '../src/game/timeline';
+import { HostMatch } from '../src/net/match';
 import { whatIfs } from '../src/game/whatif';
 import { cos, metres, sin, TURN } from '../src/sim/maths';
 import { inputsAt, Recorder, verify } from '../src/sim/replay';
 import { CLASSROOM, LAB, ROOMS, solid, standable } from '../src/sim/room';
 import { step, type GameEvent } from '../src/sim/step';
-import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, TICKS, type Input } from '../src/sim/world';
+import { Button, createWorld, DUSTER, ERASER, FLASK, fingerprint, IDLE, matchLength, PAPER, PEN, PENCIL, REWARD, RULES, SUPPLIES, TICKS, type Input } from '../src/sim/world';
 
 function playMatch(seed: number, levels: BotLevel[]) {
   const w = createWorld(seed, levels.length);
@@ -332,6 +333,41 @@ describe('a second try', () => {
       expect(from).toBeLessThanOrEqual(tick);
       expect(from === 0 || line.at(from).players[who].out === 0).toBe(true);
     }
+  });
+});
+
+describe('the bell', () => {
+  it('is the only thing that ends a match, however many are crumpled', () => {
+    for (const players of [2, 4, 10]) for (const seconds of [60, 150, 300]) {
+      const w = createWorld(7, players, seconds);
+      w.players[0].score = 40; // the first to 10 used to win on the spot
+      const still = Array.from({ length: players }, () => IDLE);
+      while (!w.over && w.tick < 30_000) step(w, still);
+      expect(w.tick).toBe(seconds * TICKS);
+      expect(w.winner).toBe(0);
+    }
+  });
+  it('leaves nobody the winner when two have the most', () => {
+    const w = createWorld(7, 3, 60);
+    w.players[1].score = w.players[2].score = 5;
+    while (!w.over) step(w, [IDLE, IDLE, IDLE]);
+    expect(w.winner).toBe(-1);
+  });
+  it('rings at the right moment in a replay and in a second try of it', () => {
+    const cast = Array.from({ length: 3 }, (_, i) => ({ name: `P${i}`, look: i, bot: true }));
+    const host = new HostMatch(77, cast, 'hard', 90);
+    while (!host.world.over) host.advance(IDLE);
+    const line = new Timeline(host.recorder.replay);
+    expect(line.verdict).toEqual({ exact: true });
+    expect(line.length).toBe(90 * TICKS);
+    const again = new SecondTry(line, startFrom(line, 40 * TICKS, 0), 0, 'normal');
+    while (!again.world.over) again.advance(IDLE);
+    expect(again.world.tick).toBe(90 * TICKS);
+    expect(verify(again.recorder.replay)).toEqual({ exact: true });
+  });
+  it('can only be set between one and five minutes', () => {
+    expect([60, 150, 300].map(matchLength)).toEqual([60, 150, 300]);
+    expect([0, -5, 1e9, 299, NaN, Infinity, '90', null, undefined, {}].map(matchLength)).toEqual([60, 60, 300, 300, 180, 180, 180, 180, 180, 180]);
   });
 });
 

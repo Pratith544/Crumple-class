@@ -22,7 +22,7 @@ export class Timeline {
 
   constructor(readonly replay: Replay) {
     this.length = lengthOf(replay);
-    this.copies = [createWorld(replay.seed, replay.players)];
+    this.copies = [createWorld(replay.seed, replay.players, replay.seconds)];
     this.end = this.copies[0];
     let streaks = this.end.players.map(() => 0);
     this.verdict = verify(replay, (w, events) => {

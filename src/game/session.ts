@@ -6,7 +6,7 @@ import { M, metres } from '../sim/maths';
 import { clear, ROOMS } from '../sim/room';
 import { inputsAt, type Recorder, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
+import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, LENGTH, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
 import { Aim, pointing } from './aim';
 import { Gyro, type GyroState } from './gyro';
@@ -220,7 +220,7 @@ export class Session {
   /** Call from a click, because the browser only gives up the mouse pointer then. */
   start(level: BotLevel, me: Me) { this.play(freshSeed(), castFor([me], 4), 0, level); }
 
-  private play(seed: number, cast: Member[], mine: number, level: BotLevel | null) {
+  private play(seed: number, cast: Member[], mine: number, level: BotLevel | null, seconds = LENGTH.usual) {
     this.match = this.original = this.trial = null;
     this.level = level ?? this.room?.level ?? 'normal';
     this.mine = mine;
@@ -229,8 +229,8 @@ export class Session {
     this.unsent = { from: 0, inputs: [] };
     this.asked = 9; this.askedFor = -1e9;
     this.since = 0;
-    this.host = level ? new HostMatch(seed, cast, level) : null;
-    this.guest = level ? null : new GuestMatch(seed, cast.length, mine);
+    this.host = level ? new HostMatch(seed, cast, level, seconds) : null;
+    this.guest = level ? null : new GuestMatch(seed, cast.length, mine, seconds);
     this.begin(seed, cast, 'play', mine, this.host?.world ?? this.guest!.world);
     this.controls.face(this.world.players[mine].yaw);
     this.controls.start();
@@ -255,10 +255,10 @@ export class Session {
   carryOn(news = 'You are the host now.') {
     const room = this.room;
     if (!room || room.hosting) return;
-    const { bots, level } = room.view();
+    const { bots, level, seconds } = room.view();
     room.leave();
     if (this.phase === 'play' && !this.trial) this.menu();
-    this.open(room.code, true, { bots, level, news });
+    this.open(room.code, true, { bots, level, seconds, news });
   }
 
   private open(code: string, hosting: boolean, before: Before = {}) {
@@ -276,7 +276,7 @@ export class Session {
         if (this.phase === 'play' && !this.trial) this.menu();
         this.open(room.code, false);
       },
-      start: (_, seed, cast, mine) => this.play(seed, cast, mine, null),
+      start: (_, seed, cast, mine, seconds) => this.play(seed, cast, mine, null, seconds),
       steps: (from, steps, margin) => { this.guest?.receive(from, steps, margin); this.quiet = 0; },
       check: (index, value) => this.guest?.check(index, value),
       presses: (place, from, inputs) => this.host?.take(place, from, inputs),
@@ -298,7 +298,7 @@ export class Session {
     this.menu();
   }
 
-  setUpRoom(level: BotLevel, bots: number) { this.room?.setUp(level, bots); }
+  setUpRoom(level: BotLevel, bots: number, seconds?: number) { this.room?.setUp(level, bots, seconds); }
   lockRoom(on: boolean) { this.room?.lock(on); }
   removeFromRoom(n: number) { this.room?.remove(n); }
 
@@ -310,7 +310,7 @@ export class Session {
     const seed = freshSeed();
     const cast = castFor(room.players, room.total);
     room.begin(seed, cast);
-    this.play(seed, cast, 0, room.level);
+    this.play(seed, cast, 0, room.level, room.seconds);
   }
 
   private takeOver(place: number) {
@@ -677,7 +677,7 @@ export class Session {
       phase: this.phase, paused: this.paused, mine: this.mine, eyes: this.eyes, cast: this.cast, room, finished: this.finished,
       trial: this.trial ? { count: Math.max(0, Math.ceil(this.count)), copying: this.trial.copying, from: this.trial.from, real: [] }
         : this.match?.began && this.phase !== 'play' ? { count: 0, copying: false, from: this.match.began.from, real: this.original!.timeline.end.players.map((q) => q.score) } : null,
-      secondsLeft: Math.ceil((RULES.matchTicks - w.tick) / TICKS),
+      secondsLeft: Math.ceil((w.ends - w.tick) / TICKS),
       scores: w.players.map((q) => q.score),
       me: p ? {
         hp: p.hp, slot: p.slot, ammo: p.ammo, out: Math.ceil(p.out / TICKS), shielded: p.shield > 0, streak: p.streak, cough: p.cough === 0 || p.out > 0 ? 0 : cloudAround(w, this.eyes) ? 2 : 1,

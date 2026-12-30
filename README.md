@@ -49,8 +49,9 @@ After each match the game replays it in the background and compares the two once
 - Aiming by turning the phone: `src/game/gyro.ts`. It is off until a player chooses it
 - How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`
-- Damage, reloads, match length: `SUPPLIES` and `RULES` in `src/sim/world.ts`
-- Maps, furniture and the score to win: `src/sim/room.ts`. Up to 6 players get the classroom, and 7 to 10 get the science lab.
+- Damage and reloads: `SUPPLIES` and `RULES` in `src/sim/world.ts`
+- How long a match can be: `LENGTH` in `src/sim/world.ts`. Only the bell ends a match.
+- Maps and furniture: `src/sim/room.ts`. Up to 6 players get the classroom, and 7 to 10 get the science lab.
 - How good the bots are: `src/game/bot.ts`
 
 ## How playing with friends works

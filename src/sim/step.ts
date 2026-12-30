@@ -34,9 +34,9 @@ export function step(w: World, inputs: readonly Input[]): GameEvent[] {
   w.flying = w.flying.filter((f) => stepFlying(w, f, events));
   stepSmoke(w, events);
   stepLunch(w, events);
-  const top = Math.max(...w.players.map((p) => p.score));
-  if (top >= ROOMS[w.room].win || w.tick >= RULES.matchTicks) {
+  if (w.tick >= w.ends) {
     w.over = true;
+    const top = Math.max(...w.players.map((p) => p.score));
     const leaders = w.players.flatMap((p, i) => (p.score === top ? [i] : []));
     w.winner = leaders.length === 1 ? leaders[0] : -1;
     events.push({ type: 'over' });

@@ -1,14 +1,16 @@
 import { step, type GameEvent } from './step';
-import { createWorld, fingerprint, TICKS, type Input, type World } from './world';
+import { createWorld, fingerprint, LENGTH, TICKS, type Input, type World } from './world';
 
 /** Raise this whenever a rule, a supply or the room changes, because old replays would play out differently. */
-export const RULES_VERSION = 4;
+export const RULES_VERSION = 5;
 
 /** A whole match: the starting number and what every player did. No positions are stored. */
 export interface Replay {
   version: number;
   seed: number;
   players: number;
+  /** How long the match is. */
+  seconds: number;
   /** Five numbers per player per step: buttons, yaw, pitch, slot, stick. */
   inputs: number[];
   /** The world's fingerprint at the end of every second, and at the end of the match. */
@@ -17,8 +19,8 @@ export interface Replay {
 
 export class Recorder {
   readonly replay: Replay;
-  constructor(seed: number, players: number) {
-    this.replay = { version: RULES_VERSION, seed, players, inputs: [], checks: [] };
+  constructor(seed: number, players: number, seconds = LENGTH.usual) {
+    this.replay = { version: RULES_VERSION, seed, players, seconds, inputs: [], checks: [] };
   }
   add(inputs: Input[], after: World) {
     for (const i of inputs) this.replay.inputs.push(i.buttons, i.yaw, i.pitch + 0, i.slot, i.stick ?? 0);
@@ -43,7 +45,7 @@ export type Verdict = { exact: true } | { exact: false; tick: number; reason: st
  */
 export function verify(replay: Replay, each?: (w: World, events: GameEvent[]) => void): Verdict {
   if (replay.version !== RULES_VERSION) return { exact: false, tick: 0, reason: 'The replay was made with different rules.' };
-  const w = createWorld(replay.seed, replay.players);
+  const w = createWorld(replay.seed, replay.players, replay.seconds);
   let check = 0;
   let wrong: Verdict | null = null;
   for (let tick = 0; tick < lengthOf(replay) && !(wrong && !each); tick++) {

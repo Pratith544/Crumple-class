@@ -104,7 +104,7 @@ export const blackboard = () => paint(2048, 640, (c, r) => {
   c.fillStyle = c.strokeStyle = '#f7f7ee';
   c.font = `120px ${HAND}`; c.fillText('NO THROWING THINGS!', 90, 180);
   c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(92, 212); c.quadraticCurveTo(620, 196, 1260, 216); c.stroke();
-  c.font = `66px ${HAND}`; c.fillStyle = '#ffe58a'; c.fillText('Back in 3 minutes. Be good.', 100, 320);
+  c.font = `66px ${HAND}`; c.fillStyle = '#ffe58a'; c.fillText('Back very soon. Be good.', 100, 320);
   c.fillStyle = '#ffd0d8'; c.fillText('Homework: tidy ALL of this', 100, 560);
   c.fillStyle = '#d6efff'; c.fillText('7 x 8 = 54?', 100, 440); c.strokeStyle = '#ff9d8a'; c.beginPath(); c.arc(330, 420, 70, 0, 7); c.stroke();
   // The teacher, as drawn by someone in the back row.

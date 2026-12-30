@@ -26,7 +26,7 @@ export class SecondTry {
     const { seed, players, inputs, checks } = timeline.replay;
     this.world = timeline.at(from);
     this.real = timeline.at(from);
-    this.recorder = new Recorder(seed, players);
+    this.recorder = new Recorder(seed, players, timeline.replay.seconds);
     this.recorder.replay.inputs = inputs.slice(0, from * players * 5);
     this.recorder.replay.checks = checks.slice(0, Math.floor(from / TICKS));
     this.bots = Array.from({ length: players }, (_, i) => new Bot(seed + from + i, i, level));

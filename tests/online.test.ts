@@ -215,7 +215,7 @@ describe('aim help on a phone', () => {
   });
   it('does not make the picture jerk in a replay', () => {
     const inputs = [0, 100, 200, 2300, 400, 500, 600, 700].flatMap((yaw) => [0, yaw, 0, 0, 0]);
-    const replay = { version: 1, seed: 1, players: 1, inputs, checks: [] };
+    const replay = { version: 1, seed: 1, players: 1, seconds: 180, inputs, checks: [] };
     for (let tick = 3; tick < 7; tick++) for (const part of [0, 0.5, 1]) expect(Math.abs(facing(replay, tick, 0, part).yaw - (tick - 2 + part) * 100)).toBeLessThanOrEqual(100);
   });
   it('knows when the cross is on someone', () => {
@@ -437,6 +437,26 @@ describe('a class through the relay', () => {
     expect(castFor(host.players, host.total).every((c) => !c.bot)).toBe(true);
     host.leave(); again.leave();
   }, 20_000);
+
+  it('tells everyone how long the match is, and keeps it when the host changes', async () => {
+    const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    let told = 0;
+    let kept = 0;
+    const guest: Room = new Room(false, host.code, { name: 'G', look: 1 }, { ...nothing, start: (_m, _s, _c, _me, seconds) => { told = seconds; }, inherit: () => { kept = guest.view().seconds; } }, 'relay', address);
+    await until(() => host.view().people.length === 2, 'the guest');
+    host.setUp('easy', 0, 270);
+    await until(() => guest.view().seconds === 270, 'the new length');
+    host.setUp('normal', 1); // changing something else leaves it alone
+    expect(host.view().seconds).toBe(270);
+    host.setUp('normal', 0, 9999);
+    expect(host.view().seconds).toBe(300);
+    host.begin(1, castFor(host.players, 2));
+    await until(() => told === 300, 'the match');
+    host.leave();
+    await until(() => kept === 300, 'the guest to get the class');
+    guest.leave();
+  }, 15_000);
 
   it('shows two people with the same long name, and their ghosts, as different people everywhere', async () => {
     const name = 'Abcdefghijklmnop';

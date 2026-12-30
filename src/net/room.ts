@@ -2,7 +2,7 @@ import type { DataConnection, Peer } from 'peerjs';
 import type { BotLevel } from '../game/bot';
 import { cleanLook, cleanName, MOST, type Member } from '../game/cast';
 import { RULES_VERSION } from '../sim/replay';
-import type { Input } from '../sim/world';
+import { LENGTH, matchLength, type Input } from '../sim/world';
 import { Kind, packPresses, packTalk, readPresses, readSteps, readTalk, WIRE } from './wire';
 
 export interface Me { name: string; look: number }
@@ -23,6 +23,8 @@ export interface RoomView {
   /** Guest: no answer from this class yet, but still trying. */
   slow: boolean;
   level: BotLevel;
+  /** How long a match is. */
+  seconds: number;
   /** A match is on. */
   playing: boolean;
   /** Guest: nothing has come from the host for a few seconds. */
@@ -39,7 +41,7 @@ export interface RoomView {
 export interface RoomEvents {
   change(): void;
   /** Guest: the host has started a match, and you have this place in it. */
-  start(match: number, seed: number, cast: Member[], me: number): void;
+  start(match: number, seed: number, cast: Member[], me: number, seconds: number): void;
   steps(from: number, steps: Input[][], margin: number): void;
   check(index: number, value: number): void;
   /** Host: a guest's presses, a request for steps that got lost, and someone leaving their place. */
@@ -59,7 +61,7 @@ export interface RoomEvents {
 }
 
 /** For going back into a class, or taking one over. */
-export interface Before { id?: string; bots?: number; level?: BotLevel; news?: string }
+export interface Before { id?: string; bots?: number; level?: BotLevel; seconds?: number; news?: string }
 
 /** One way to reach one other computer. A person can have two at once: directly, and through the relay. */
 interface Link { /** Messages since `since`, and when it last introduced itself. */ count?: number; since?: number; hello?: number; relayed: boolean; ready: boolean; heard: number; send(bytes: Uint8Array<ArrayBuffer>): void; close(): void }
@@ -114,6 +116,7 @@ export class Room {
   level: BotLevel = 'easy';
   /** The host chooses how many bots there are, and that never changes by itself when people come and go. */
   bots = 2;
+  seconds = LENGTH.usual;
   /** Guest: what the host last said. */
   private toldTotal = 4;
   /** The number of the match being played, or 0. */
@@ -128,7 +131,7 @@ export class Room {
   /** Guest: what the host last said about everyone. */
   private told: RoomView['people'] = [];
   private host: Person = { id: 'host', name: '', look: 0, links: [], place: 0, ping: 0, heard: 0 };
-  private started: { match: number; seed: number; cast: Member[] } | null = null;
+  private started: { match: number; seed: number; cast: Member[]; seconds: number } | null = null;
   private peer: Peer | null = null;
   private socket: WebSocket | null = null;
   private place = 0;
@@ -156,6 +159,7 @@ export class Room {
     this.code = hosting && !code ? random(5, LETTERS) : code;
     this.level = before.level ?? this.level;
     this.bots = before.bots ?? this.bots;
+    this.seconds = matchLength(before.seconds);
     this.news = before.news ?? '';
     this.state = 'joining';
     void this.meet();
@@ -171,7 +175,7 @@ export class Room {
       ? [mine, ...[...this.people.values()].map((p) => ({ name: p.name, look: p.look, you: false, host: false, ping: p.ping, relayed: this.best(p)?.relayed ?? false }))]
       : this.told;
     const silent = !this.hosting && this.state === 'open' ? Date.now() - this.host.heard : 0;
-    return { away: silent > STALE_AFTER, alone: silent > CARRY_ON_AFTER, final: this.final, news: Date.now() < this.newsUntil ? this.news : '', code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), locked: this.locked, slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, playing: this.hosting ? this.match > 0 : this.hostPlaying };
+    return { away: silent > STALE_AFTER, alone: silent > CARRY_ON_AFTER, final: this.final, news: Date.now() < this.newsUntil ? this.news : '', code: this.code, hosting: this.hosting, state: this.state, problem: this.problem, people, total: this.total, bots: Math.max(0, this.total - people.length), locked: this.locked, slow: this.state === 'joining' && !this.hosting && Date.now() - this.born > 5000, level: this.level, seconds: this.seconds, playing: this.hosting ? this.match > 0 : this.hostPlaying };
   }
 
   /** Quietly means without a goodbye: when someone else has this class now, the others should stay in it. */
@@ -200,7 +204,7 @@ export class Room {
 
   // ---------------------------------------------------------------- Host
 
-  setUp(level: BotLevel, bots: number) { this.level = level; this.bots = Math.max(0, Math.min(MOST - 1 - this.people.size, bots)); this.tellAll(); }
+  setUp(level: BotLevel, bots: number, seconds = this.seconds) { this.level = level; this.seconds = matchLength(seconds); this.bots = Math.max(0, Math.min(MOST - 1 - this.people.size, bots)); this.tellAll(); }
 
   /** Whether new people can come in. Those who are in stay in. */
   lock(on: boolean) { this.locked = on; this.tellAll(); }
@@ -219,7 +223,7 @@ export class Room {
 
   begin(seed: number, cast: Member[]) {
     this.match = ++this.matches;
-    this.started = { match: this.match, seed, cast };
+    this.started = { match: this.match, seed, cast, seconds: this.seconds };
     [...this.people.values()].forEach((p, i) => { p.place = i + 1; this.sayStart(p); });
     this.tellAll();
   }
@@ -245,8 +249,8 @@ export class Room {
   rename(place: number, member: Member) { if (this.started) this.started.cast[place] = member; for (const p of this.people.values()) this.say(p, { t: 'renamed', place, member }); }
 
   private tellAll() {
-    const { people, total, level, playing } = this.view();
-    [...this.people.values()].forEach((p, i) => this.say(p, { t: 'class', people: people.map((q, n) => ({ ...q, you: n === i + 1 })), total, level, playing, place: p.place }));
+    const { people, total, level, seconds, playing } = this.view();
+    [...this.people.values()].forEach((p, i) => this.say(p, { t: 'class', people: people.map((q, n) => ({ ...q, you: n === i + 1 })), total, level, seconds, playing, place: p.place }));
     this.events.change();
   }
 
@@ -331,6 +335,7 @@ export class Room {
       }));
       this.toldTotal = Math.max(1, Math.min(MOST, Number(m.total) || 4));
       this.level = m.level === 'hard' || m.level === 'normal' ? m.level : 'easy';
+      this.seconds = matchLength(m.seconds);
       if (this.hostPlaying && m.playing !== true) this.renew();
       this.hostPlaying = m.playing === true;
       this.locked = m.locked === true;
@@ -345,7 +350,7 @@ export class Room {
       this.place = place;
       this.hostPlaying = true;
       this.state = 'open'; // the list of people comes right after this
-      this.events.start(this.match, m.seed as number, cast, place);
+      this.events.start(this.match, m.seed as number, cast, place, matchLength(m.seconds));
       this.events.change();
     }
     if (m.t === 'check') this.events.check(Number(m.index), Number(m.value));
@@ -433,12 +438,12 @@ export class Room {
     // The old connection stays until the new one works. A host keeps it even then, in case it is on another computer.
     const old = this.socket;
     const replace = () => { if (old && old.readyState <= 1) old.close(); };
+      const line = { heard: Date.now(), born: Date.now() };
     let socket: WebSocket;
     try { socket = new WebSocket(`${this.relay}?role=${this.hosting ? 'host' : 'guest'}&class=${this.code}&id=${this.id}`); } catch { return; }
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
     if (this.hosting) {
-      const line = { heard: Date.now(), born: Date.now() };
       const links = new Map<string, Link>();
       const latin = new TextDecoder('latin1');
       socket.onopen = () => {

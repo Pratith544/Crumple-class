@@ -221,8 +221,10 @@ export class Room {
   lock(on: boolean) { this.locked = on; this.tellAll(); }
 
   /** Takes someone out of the class. `n` is their place in the list of people, where 0 is the host. */
-  remove(n: number) {
-    const person = [...this.people.values()][n - 1];
+  remove(n: number, name?: string) {
+    // The list can change just before the tap, and then this number is somebody else
+    const people = [...this.people.values()];
+    const person = name === undefined || people[n - 1]?.name === name ? people[n - 1] : people.find((p) => p.name === name);
     if (!person) return;
     this.removed.add(person.id);
     this.say(person, { t: 'no', why: 'The host took you out of this class.' });
@@ -414,7 +416,7 @@ export class Room {
       });
       if (this.hosting) peer.on('connection', (c) => this.attach(c));
       peer.on('error', (e) => { if (e.type === 'peer-unavailable') this.nobody |= 1; });
-      peer.on('disconnected', () => { if (this.hosting && this.state !== 'closed' && !peer.destroyed) setTimeout(() => { if (!peer.destroyed) peer.reconnect(); }, 2000); });
+      peer.on('disconnected', () => { if (this.hosting && this.state !== 'closed' && !peer.destroyed) setTimeout(() => { if (!peer.destroyed && peer.disconnected && this.state !== 'closed') peer.reconnect(); }, 2000); });
     } catch { /* the relay may still work */ }
   }
 

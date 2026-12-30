@@ -54,14 +54,14 @@ export function Friends({ enter, back, extra }: { extra: React.ReactNode; enter:
 const written = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const spoken = (s: number) => (s === 60 ? '1 minute' : `${s % 60 ? s / 60 : Math.floor(s / 60)} minutes`);
 
-export function People({ room, remove }: { room: RoomView; remove: (n: number) => void }) {
+export function People({ room, remove }: { room: RoomView; remove: (n: number, name: string) => void }) {
   return (
     <ul className="people">
       {room.people.map((p, i) => (
         <li key={i}>
           <img src={portrait(p.look)} alt="" width="36" height="36" /><b>{p.name}{p.you ? ' (you)' : ''}</b>
           <span>{p.host ? 'host' : p.ping > 0 ? `${p.ping} ms${p.relayed ? ', relayed' : ''}` : ''}</span>
-          {room.hosting && !p.host && <button aria-label={`Remove ${p.name} from the class`} onClick={() => remove(i)}>Remove</button>}
+          {room.hosting && !p.host && <button aria-label={`Remove ${p.name} from the class`} onClick={() => remove(i, p.name)}>Remove</button>}
         </li>
       ))}
     </ul>
@@ -69,7 +69,7 @@ export function People({ room, remove }: { room: RoomView; remove: (n: number) =
 }
 
 export function Lobby({ room, levels, setUp, start, leave, lock, remove, retry, carryOn }: { retry: () => void; carryOn: () => void;
-  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number, seconds?: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number) => void;
+  room: RoomView; levels: { id: BotLevel; name: string }[]; setUp: (level: BotLevel, bots: number, seconds?: number) => void; start: () => void; leave: () => void; lock: (on: boolean) => void; remove: (n: number, name: string) => void;
 }) {
   const [copied, setCopied] = useState('');
   const link = `${location.origin}${location.pathname}?class=${room.code}`;

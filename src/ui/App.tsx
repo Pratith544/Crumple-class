@@ -153,7 +153,7 @@ export function App() {
 
       {phase === 'menu' && status && !editing && (
         <Page>
-          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots, seconds) => session.current?.setUpRoom(l, bots, seconds)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n) => session.current?.removeFromRoom(n)} retry={retry} carryOn={carryOn} />
+          {room ? <Lobby room={room} levels={LEVELS} setUp={(l, bots, seconds) => session.current?.setUpRoom(l, bots, seconds)} start={startRoom} leave={leaveRoom} lock={(on) => session.current?.lockRoom(on)} remove={(n, name) => session.current?.removeFromRoom(n, name)} retry={retry} carryOn={carryOn} />
             : page === 'friends' ? <><Friends extra={lastButton} enter={enter} back={() => { forgetInvite(); setPage('home'); }} /><ProfileCard profile={profile} change={setProfile} /></> : (
               <>
                 <h1>Crumple Class</h1>
@@ -178,7 +178,7 @@ export function App() {
         <Page>
           <h2>{online ? 'Taking a break' : 'Paused'}</h2>
           {online && <p>The match carries on without you.</p>}
-          {online && online.hosting && online.people.length > 1 && <People room={online} remove={(n) => session.current?.removeFromRoom(n)} />}
+          {online && online.hosting && online.people.length > 1 && <People room={online} remove={(n, name) => session.current?.removeFromRoom(n, name)} />}
           <button className="main" onClick={(e) => { e.currentTarget.blur(); session.current?.pause(false); }}>Back to class</button>
           {status?.trial && <button onClick={(e) => { e.currentTarget.blur(); session.current?.tryAgain(); }}>Start this moment again</button>}
           {settings}

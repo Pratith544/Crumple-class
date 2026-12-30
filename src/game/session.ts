@@ -133,6 +133,7 @@ export class Session {
   private lostStreak = 0;
   private inARow = 0;
   private lastOut: Status['lastOut'] = null;
+  /** Matches that count for the profile, and what came of them. They add up, so none is lost while nobody is looking. */
   private finished = 0;
   private won = 0;
   private crumpled = 0;
@@ -306,7 +307,7 @@ export class Session {
 
   setUpRoom(level: BotLevel, bots: number, seconds?: number) { this.room?.setUp(level, bots, seconds); }
   lockRoom(on: boolean) { this.room?.lock(on); }
-  removeFromRoom(n: number) { this.room?.remove(n); }
+  removeFromRoom(n: number, name: string) { this.room?.remove(n, name); }
 
   /** Host: starts the match for everyone in the class. */
   startRoom() {

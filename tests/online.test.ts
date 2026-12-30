@@ -473,6 +473,21 @@ describe('a class through the relay', () => {
     } finally { later.mockRestore(); open.forEach((s) => s.close()); }
   }, 15_000);
 
+  it('removes the person whose name was on the button, even if the list has just changed', async () => {
+    const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    const names = () => host.view().people.map((p) => p.name);
+    const guests = [];
+    for (const name of ['A', 'B', 'C']) { guests.push(new Room(false, host.code, { name, look: 1 }, nothing, 'relay', address)); await until(() => names().includes(name), name); }
+    guests[0].leave();
+    await until(() => names().length === 3, 'A leaving');
+    host.remove(2, 'B'); // B was second when the button was drawn, and now that is C
+    expect(names()).toEqual(['H', 'C']);
+    host.remove(3, 'A');
+    expect(names()).toEqual(['H', 'C']);
+    host.leave(); guests.forEach((g) => g.leave());
+  }, 15_000);
+
   it('keeps the number of bots when people come and go', async () => {
     const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
     await until(() => host.view().state === 'open', 'the class');

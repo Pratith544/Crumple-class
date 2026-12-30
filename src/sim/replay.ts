@@ -40,19 +40,38 @@ export function inputsAt(r: Replay, tick: number): Input[] {
 export type Verdict = { exact: true } | { exact: false; tick: number; reason: string };
 
 /**
- * Plays the match again from its inputs alone and compares it with the original, second by second.
- * `each` is called after every step, for anyone who wants to look at the match on the way.
+ * Plays a match again from its inputs alone and compares it with the original, second by second. It can do that bit by
+ * bit, even while the match is still going on. `each` is called after every step, for anyone who wants to look on.
  */
-export function verify(replay: Replay, each?: (w: World, events: GameEvent[]) => void): Verdict {
-  if (replay.version !== RULES_VERSION) return { exact: false, tick: 0, reason: 'The replay was made with different rules.' };
-  const w = createWorld(replay.seed, replay.players, replay.seconds);
-  let check = 0;
-  let wrong: Verdict | null = null;
-  for (let tick = 0; tick < lengthOf(replay) && !(wrong && !each); tick++) {
-    const events = step(w, inputsAt(replay, tick));
-    each?.(w, events);
-    if (w.tick % TICKS !== 0 && !w.over) continue;
-    if (fingerprint(w) !== replay.checks[check++]) wrong ??= { exact: false, tick: w.tick, reason: 'The replay played out differently.' };
+export class Checker {
+  readonly world: World;
+  private checked = 0;
+  private wrong: Verdict | null = null;
+
+  constructor(private replay: Replay, private each?: (w: World, events: GameEvent[]) => void) {
+    this.world = createWorld(replay.seed, replay.players, replay.seconds);
+    if (replay.version !== RULES_VERSION) this.wrong = { exact: false, tick: 0, reason: 'The replay was made with different rules.' };
   }
-  return wrong ?? (check === replay.checks.length ? { exact: true } : { exact: false, tick: w.tick, reason: 'The replay is incomplete.' });
+
+  /** Plays on, for at most this many steps. */
+  grow(most = Infinity) {
+    const w = this.world;
+    if (this.replay.version !== RULES_VERSION) return;
+    for (const to = Math.min(lengthOf(this.replay), w.tick + most); w.tick < to && !w.over && !(this.wrong && !this.each);) {
+      const events = step(w, inputsAt(this.replay, w.tick));
+      this.each?.(w, events);
+      if (w.tick % TICKS !== 0 && !w.over) continue;
+      if (fingerprint(w) !== this.replay.checks[this.checked++]) this.wrong ??= { exact: false, tick: w.tick, reason: 'The replay played out differently.' };
+    }
+  }
+
+  get verdict(): Verdict {
+    return this.wrong ?? (this.checked === this.replay.checks.length && this.world.tick === lengthOf(this.replay) ? { exact: true } : { exact: false, tick: this.world.tick, reason: 'The replay is incomplete.' });
+  }
+}
+
+export function verify(replay: Replay): Verdict {
+  const checker = new Checker(replay);
+  checker.grow();
+  return checker.verdict;
 }

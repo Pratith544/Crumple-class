@@ -277,7 +277,7 @@ describe('smoke', () => {
 describe('timeline', () => {
   it('reaches any moment exactly, whichever way you jump', () => {
     const { replay } = playMatch(21, ['normal', 'easy', 'hard', 'normal']);
-    const line = new Timeline(replay);
+    const line = new Timeline(replay).grow();
     expect(line.verdict).toEqual({ exact: true });
     const straight = createWorld(replay.seed, replay.players);
     const real = new Map<number, number>();
@@ -297,7 +297,7 @@ describe('timeline', () => {
 
 describe('a second try', () => {
   const { replay } = playMatch(33, ['normal', 'hard', 'easy', 'normal']);
-  const line = new Timeline(replay);
+  const line = new Timeline(replay).grow();
   const doing = (tick: number, who: number) => inputsAt(replay, tick)[who];
 
   it('goes exactly like the real match for as long as you do the same', () => {
@@ -314,13 +314,13 @@ describe('a second try', () => {
     while (!first.world.over) first.advance(me.think(first.world));
     expect(first.copying).toBe(false);
     expect(fingerprint(first.world)).not.toBe(fingerprint(first.real));
-    const second = new Timeline(first.recorder.replay);
+    const second = new Timeline(first.recorder.replay).grow();
     expect(second.verdict).toEqual({ exact: true });
     expect(fingerprint(second.at(first.from))).toBe(fingerprint(line.at(first.from))); // the same past
     const third = new SecondTry(second, startFrom(second, 1500, 1), 1, 'easy');
     while (!third.world.over) third.advance(IDLE);
     expect(verify(third.recorder.replay)).toEqual({ exact: true });
-    expect(new Timeline(replay).verdict).toEqual({ exact: true }); // the real match has not changed
+    expect(new Timeline(replay).grow().verdict).toEqual({ exact: true }); // the real match has not changed
   });
 
   it('others repeat their moves for four seconds at most, and never starts while you are crumpled', () => {
@@ -357,7 +357,7 @@ describe('the bell', () => {
     const cast = Array.from({ length: 3 }, (_, i) => ({ name: `P${i}`, look: i, bot: true }));
     const host = new HostMatch(77, cast, 'hard', 90);
     while (!host.world.over) host.advance(IDLE);
-    const line = new Timeline(host.recorder.replay);
+    const line = new Timeline(host.recorder.replay).grow();
     expect(line.verdict).toEqual({ exact: true });
     expect(line.length).toBe(90 * TICKS);
     const again = new SecondTry(line, startFrom(line, 40 * TICKS, 0), 0, 'normal');
@@ -375,7 +375,7 @@ describe('what if', () => {
   it('suggests up to three moments that can really be played, for all kinds of matches', () => {
     for (let seed = 50; seed < 58; seed++) {
       const { replay, w } = playMatch(seed, ['easy', 'normal', 'hard', 'normal']);
-      const line = new Timeline(replay);
+      const line = new Timeline(replay).grow();
       const cast = w.players.map((_, i) => ({ name: `P${i}`, look: i, bot: i > 0 }));
       for (let me = 0; me < 4; me++) {
         const list = whatIfs(line, cast, me);

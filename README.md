@@ -80,7 +80,7 @@ To try a copy you are changing, run `npm run dev -- --host` and open the address
 
 A replay holds only what everyone pressed, so any moment can be rebuilt exactly, and played on from.
 
-- `src/game/timeline.ts` makes every moment quick to reach: it plays the match once and keeps a copy every five seconds.
+- `src/game/timeline.ts` makes every moment quick to reach: it plays along during the match and keeps a copy every five seconds.
 - `src/game/secondtry.ts` plays on from a moment with one person doing something else. The others repeat their real moves for up to four seconds (`REPEAT`), or until you hit someone, and then bots take over. The real match runs along next to it, for the see-through copy of you.
 - `src/game/whatif.ts` picks the moments that the results page suggests.
 - A second try is recorded from the first second of the match, so it is an ordinary replay: it is checked, can be watched, and can be taken over again.

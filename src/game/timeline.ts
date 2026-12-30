@@ -1,5 +1,5 @@
 import { TURN } from '../sim/maths';
-import { inputsAt, lengthOf, verify, type Replay, type Verdict } from '../sim/replay';
+import { Checker, inputsAt, lengthOf, type Replay, type Verdict } from '../sim/replay';
 import { step } from '../sim/step';
 import { cloneWorld, createWorld, type Cause, type World } from '../sim/world';
 
@@ -11,30 +11,36 @@ const EVERY = 300;
 
 /**
  * Makes every moment of a replay quick to reach. A replay holds only what people pressed, so the only way to a moment is
- * to play up to it. This plays the whole match once and keeps a copy every few seconds, and then it never has to start far away.
+ * to play up to it. This plays the match along once and keeps a copy every few seconds, and then it never has to start far away.
  */
 export class Timeline {
-  readonly verdict: Verdict;
   readonly marks: Mark[] = [];
-  readonly length: number;
-  end: World;
   private copies: World[];
+  private checker: Checker;
 
   constructor(readonly replay: Replay) {
-    this.length = lengthOf(replay);
     this.copies = [createWorld(replay.seed, replay.players, replay.seconds)];
-    this.end = this.copies[0];
-    let streaks = this.end.players.map(() => 0);
-    this.verdict = verify(replay, (w, events) => {
+    let streaks = this.copies[0].players.map(() => 0);
+    this.checker = new Checker(replay, (w, events) => {
       for (const e of events) {
         if (e.type === 'out') this.marks.push({ tick: w.tick, type: 'out', who: e.who, by: e.by, how: e.how, streak: streaks[e.who] });
         if (e.type === 'reward') this.marks.push({ tick: w.tick, type: 'reward', who: e.who, by: e.who, how: e.kind, streak: e.streak });
       }
       streaks = w.players.map((p) => p.streak);
       if (w.tick % EVERY === 0) this.copies.push(cloneWorld(w));
-      this.end = w;
     });
   }
+
+  /**
+   * Follows the recording, for at most this many steps. Calling it all through a match keeps it up to date, so that
+   * nothing has to stop at the bell: a phone needs a second or two for a whole long match.
+   */
+  grow(most?: number): this { this.checker.grow(most); return this; }
+
+  get length() { return lengthOf(this.replay); }
+  get verdict(): Verdict { return this.checker.verdict; }
+  /** The last step so far. */
+  get end(): World { return this.checker.world; }
 
   /** The world as it was at this step. It is a copy, so you may change it. */
   at(tick: number): World {

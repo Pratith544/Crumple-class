@@ -4,7 +4,7 @@ import { Room, type Before, type Me, type RoomView } from '../net/room';
 import { LONGEST, packSteps } from '../net/wire';
 import { M, metres } from '../sim/maths';
 import { clear, ROOMS } from '../sim/room';
-import { inputsAt, type Recorder, type Verdict } from '../sim/replay';
+import { inputsAt, type Verdict } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
 import { Button, cloudAround, createWorld, eyeOf, fingerprint, heightOf, IDLE, kindOf, LENGTH, PEN, REWARD, RULES, SUPPLIES, TICKS, type Input, type World } from '../sim/world';
 import { capture, View, type Moment } from '../view/view';
@@ -144,6 +144,8 @@ export class Session {
   private askedFor = -1e9;
   private stranded = 0;
   private since = 0;
+  /** The replay of the match being played. It grows along with the match. */
+  private growing: Timeline | null = null;
   private watcher: ResizeObserver;
   private ticker: Worker | null = null;
 
@@ -467,6 +469,7 @@ export class Session {
     this.owed += moving * (this.phase === 'play' && guest ? guest.pace(seconds) : 1);
     while (this.owed >= STEP) { this.owed -= STEP; this.advance(); }
     if (agreed.length > 0 && guest) this.happened(agreed, guest.agreed);
+    this.follow()?.grow(40);
     this.teach(seconds);
     if (!drawing) return;
     const live = this.phase === 'play' && !this.world.over;
@@ -651,9 +654,17 @@ export class Session {
     return near;
   }
 
+  /** The replay of whatever is being played now. */
+  private follow(): Timeline | null {
+    const replay = (this.trial ?? this.host ?? this.guest)?.recorder.replay;
+    if (!replay || this.phase !== 'play') return null;
+    if (this.growing?.replay !== replay) this.growing = new Timeline(replay);
+    return this.growing;
+  }
+
   private finish() {
-    const recorder: Recorder = (this.trial ?? this.host ?? this.guest)!.recorder;
-    const timeline = new Timeline(recorder.replay);
+    const timeline = this.follow()!.grow();
+    this.growing = null;
     const verdict: Verdict = this.guest?.drifted ? { exact: false, tick: 0, reason: 'Your match came out differently from the host’s.' } : timeline.verdict;
     this.match = { timeline, cast: this.cast, mine: this.mine, verdict, level: this.level, since: this.trial ? 0 : this.since, began: this.trial ? this.trialBegan : null };
     if (!this.trial) this.original = this.match;

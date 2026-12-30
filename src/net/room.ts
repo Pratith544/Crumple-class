@@ -87,6 +87,11 @@ const OLD_AFTER = 100_000;
 const TOO_OLD = { host: 200_000, guest: 235_000 };
 /** The website runs on several computers. A host can be on this many of them at once, so that guests find it on any. */
 const MOST_LINES = 4;
+/** What our server means when it refuses a connection. A guest hears 4013 when the class is full. */
+const TURNED_AWAY: Record<number, string> = {
+  4013: 'Too many classes are open right now. Wait a few minutes and try again.',
+  4030: 'Too many people are playing from your network right now. Wait a minute and try again, or use another network.',
+};
 /** Direct connections that have not said who they are. */
 const MOST_STRANGERS = 20;
 
@@ -153,6 +158,8 @@ export class Room {
   private socketTried = 0;
   private directTried = 0;
   private nobody = 0;
+  /** Why our server turned us away, in words for the player. It may still let us in on the next try. */
+  private turnedAway = '';
   private born = Date.now();
   private pulsed = Date.now();
   private clock: ReturnType<typeof setInterval>;
@@ -484,6 +491,7 @@ export class Room {
         // The relay has put a newer connection of ours in place of this one, so everyone can be reached through that right away
         const newer = e.code === 4010 && this.socket ? this.lines.get(this.socket) : undefined;
         if (newer) for (const p of this.people.values()) p.links = p.links.map((l) => (l === links.get(p.id) ? newer.linkTo(p.id) : l));
+        this.turnedAway = TURNED_AWAY[e.code] ?? '';
         if (e.code !== 4009) return;
         // The host before this one may still be on their way out, so the next try can work.
         if (this.given && Date.now() - this.born < 4000) return;
@@ -503,6 +511,7 @@ export class Room {
       // On the same computer, the relay closes the old connection as soon as there is a new one
       if (this.socket !== socket) this.useNewer?.();
       if (e.code === 4004) { this.nobody |= 2; this.refused++; }
+      this.turnedAway = e.code === 4013 ? '' : TURNED_AWAY[e.code] ?? '';
       if (e.code === 4010 && this.socket === socket) this.close('You opened this class in another tab, so you play there now.', true);
       if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`);
     };
@@ -528,7 +537,7 @@ export class Room {
       if (this.lines.size > 0 && now - this.socketBorn > TOO_OLD.host && now - this.socketTried > 10_000) this.connectRelay();
       // Someone else may still have had the code, such as this same person before a reload
       if (this.peer?.destroyed && now - this.directTried > 10_000) void this.meet();
-      if (this.state === 'joining' && now - this.born > 15_000) { this.close('Could not reach the internet to open a class. Check your connection and try again.'); return; }
+      if (this.state === 'joining' && now - this.born > 15_000) { this.close(this.turnedAway || 'Could not reach the internet to open a class. Check your connection and try again.'); return; }
       for (const p of [...this.people.values()]) { p.links.forEach((l) => { if (l.ready) l.send(beat()); }); if (now - p.heard > GONE_AFTER) this.drop(p); }
       if (this.people.size > 0) this.tellAll();
       return;
@@ -543,7 +552,7 @@ export class Room {
     if (!direct && now - this.directTried > (this.state === 'open' ? 15_000 : 9000)) void this.meet();
     if (this.state === 'joining') {
       // The host may only be away for a moment: sending the invite from a phone puts the game to sleep. So keep trying for a while.
-      if (now - this.born > 45_000) this.close(this.nobody === 3 ? `There is no class with the code ${this.code}. Check the code, and that your friend still has the class open.` : `Could not get into class ${this.code}. Check the code, or ask your friend to open a new class.`);
+      if (now - this.born > 45_000) this.close(this.nobody === 3 ? `There is no class with the code ${this.code}. Check the code, and that your friend still has the class open.` : this.turnedAway || `Could not get into class ${this.code}. Check the code, or ask your friend to open a new class.`);
       else this.events.change();
     } else if (now - this.host.heard > GIVE_UP_AFTER) this.close('The host has been gone for five minutes.');
     else if (now - this.host.heard > STALE_AFTER) this.events.change();

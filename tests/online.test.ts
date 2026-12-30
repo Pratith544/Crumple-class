@@ -1,7 +1,7 @@
 import { connect, type AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { WebSocket as Socket } from 'ws';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Aim, nearest, pointing } from '../src/game/aim';
 import { Bot } from '../src/game/bot';
 import { BOT_NAMES, castFor, cleanName, type Member } from '../src/game/cast';
@@ -449,6 +449,29 @@ describe('a class through the relay', () => {
     await until(() => guest.view().level === 'hard', 'news after the drop');
     host.leave(); guest.leave();
   }, 30_000);
+
+  it('gives the place of someone who vanished to somebody new', async () => {
+    const open: Socket[] = [];
+    const go = (role: string, id: string) => new Promise<{ socket: Socket; closed: () => number }>((done) => {
+      const socket = new Socket(`${address}?role=${role}&class=GHOST&id=${id}`);
+      let code = 0;
+      socket.on('close', (c) => { code = c; });
+      socket.on('open', () => setTimeout(() => done({ socket, closed: () => code }), 80));
+      open.push(socket);
+    });
+    await go('host', 'hosthost');
+    const guests = [];
+    for (let i = 0; i < 9; i++) guests.push(await go('guest', `person0${i}`));
+    expect((await go('guest', 'toomany0')).closed()).toBe(4013);
+    const real = Date.now;
+    const later = vi.spyOn(Date, 'now').mockImplementation(() => real() + 20_000);
+    try {
+      for (const g of guests.slice(1)) g.socket.send(Buffer.from([0, 1]));
+      await new Promise((r) => setTimeout(r, 100));
+      expect((await go('guest', 'somebody')).closed()).toBe(0);
+      expect(guests.map((g) => g.closed() !== 0)).toEqual([true, ...Array(8).fill(false)]);
+    } finally { later.mockRestore(); open.forEach((s) => s.close()); }
+  }, 15_000);
 
   it('keeps the number of bots when people come and go', async () => {
     const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);

@@ -23,6 +23,8 @@ const GUEST = { messages: 200, bytes: 64 * 1024, longest: 2048 };
 const HOST = { messages: 1500, bytes: 4 * 1024 * 1024, longest: 64 * 1024 };
 /** For one internet address. A whole school or phone company can share one, so this is far above what a few friends need. */
 const FROM_ONE_ADDRESS = { open: 60, classes: 20, aMinute: 300 };
+/** A guest writes once a second. After this long without, somebody else may have their place in a class that is full. */
+const GUEST_IS_GONE = 15_000;
 /** A receiver this many bytes behind has stopped listening. */
 const TOO_FAR_BEHIND = 1024 * 1024;
 
@@ -32,7 +34,19 @@ const classes = new Map();
 const connected = new Map();
 /** @type {Map<string, number>} */
 const recent = new Map();
-setInterval(() => recent.clear(), 60_000).unref();
+/** @type {WeakMap<import('ws').WebSocket, number>} */
+const lastHeard = new WeakMap();
+/** Reasons already written to the log in this minute. */
+const logged = new Set();
+setInterval(() => { recent.clear(); logged.clear(); }, 60_000).unref();
+
+/** Turns someone away. The log says why, once a minute for each reason, or nobody would ever know that a limit is too low. */
+function refuse(socket, number, why) {
+  socket.close(number, why);
+  if (logged.has(why)) return;
+  logged.add(why);
+  console.warn(`Turned away: ${why}. Classes: ${classes.size}, addresses: ${connected.size}.`);
+}
 
 const server = http.createServer((_, answer) => { answer.writeHead(426, { 'content-type': 'text/plain' }); answer.end('This address is only for the game.'); });
 const sockets = new WebSocketServer({ server, maxPayload: HOST.longest, perMessageDeflate: false });
@@ -73,7 +87,7 @@ sockets.on('connection', (socket, request) => {
   const now = (connected.get(address) ?? 0) + 1;
   const lately = (recent.get(address) ?? 0) + 1;
   recent.set(address, lately);
-  if (address && (now > FROM_ONE_ADDRESS.open || lately > FROM_ONE_ADDRESS.aMinute)) { socket.close(4030, 'too many connections'); return; }
+  if (address && (now > FROM_ONE_ADDRESS.open || lately > FROM_ONE_ADDRESS.aMinute)) { refuse(socket, 4030, 'too many connections from one address'); return; }
   connected.set(address, now);
 
   const most = hosting ? HOST : GUEST;
@@ -82,7 +96,7 @@ sockets.on('connection', (socket, request) => {
   const tooMuch = (data) => {
     bytes += data.length;
     if (++messages <= most.messages && bytes <= most.bytes && data.length <= most.longest) return false;
-    socket.close(4029, 'too many messages');
+    refuse(socket, 4029, `too many messages from a ${hosting ? 'host' : 'guest'}`);
     return true;
   };
   socket.on('close', () => {
@@ -103,7 +117,7 @@ sockets.on('connection', (socket, request) => {
     }
     if (!room) {
       const own = [...classes.values()].filter((r) => r.address === address).length;
-      if (classes.size >= MOST_CLASSES || (address && own >= FROM_ONE_ADDRESS.classes)) { socket.close(4013, 'full'); return; }
+      if (classes.size >= MOST_CLASSES || (address && own >= FROM_ONE_ADDRESS.classes)) { refuse(socket, 4013, classes.size >= MOST_CLASSES ? 'too many classes' : 'too many classes from one address'); return; }
       room = { host: socket, hostId: id, heard: 0, members: new Set(), address, guests: new Map() };
       classes.set(code, room);
     } else { const old = room.host; room.host = socket; if (old !== socket) old.close(4010, 'replaced'); }
@@ -132,12 +146,19 @@ sockets.on('connection', (socket, request) => {
 
   const room = classes.get(code);
   if (!room) { socket.close(4004, 'no such class'); return; }
-  if (!room.guests.has(id) && room.guests.size >= MOST_GUESTS) { socket.close(4013, 'full'); return; }
+  if (!room.guests.has(id) && room.guests.size >= MOST_GUESTS) {
+    // A phone that lost its network never says goodbye, and would keep its place until the connection runs out
+    const gone = [...room.guests].find(([, guest]) => Date.now() - (lastHeard.get(guest) ?? 0) > GUEST_IS_GONE);
+    if (!gone) { socket.close(4013, 'full'); return; }
+    room.guests.delete(gone[0]);
+    gone[1].terminate();
+  }
   room.guests.get(id)?.close(4010, 'replaced');
   room.guests.set(id, socket);
+  lastHeard.set(socket, Date.now());
   if (room.members.size < 100) room.members.add(id);
   const from = Buffer.from(id, 'latin1');
-  socket.on('message', (data) => { if (open(socket) && !tooMuch(data)) send(room.host, Buffer.concat([from, data])); });
+  socket.on('message', (data) => { lastHeard.set(socket, Date.now()); if (open(socket) && !tooMuch(data)) send(room.host, Buffer.concat([from, data])); });
   socket.on('close', () => { if (room.guests.get(id) === socket) room.guests.delete(id); });
 });
 

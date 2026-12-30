@@ -13,7 +13,7 @@ import { shouldTopUp } from '../src/game/topup';
 import { M, metres } from '../src/sim/maths';
 import { RULES_VERSION, verify } from '../src/sim/replay';
 import { step } from '../src/sim/step';
-import { Button, createWorld, fingerprint, IDLE, RULES, type Input } from '../src/sim/world';
+import { Button, createWorld, fingerprint, IDLE, RULES, TICKS, type Input } from '../src/sim/world';
 import { facing } from '../src/game/timeline';
 // @ts-expect-error plain JavaScript, because Vercel runs it as it is
 import relay from '../api/ws.js';
@@ -145,6 +145,37 @@ describe('an online match', () => {
     for (let i = 0; i < 240; i++) host.advance(still);
     expect(host.world.players[1].x).not.toBe(before);
     expect(verify(host.recorder.replay)).toEqual({ exact: true });
+  });
+});
+
+describe('a guest', () => {
+  const start = (players: number) => {
+    const cast = Array.from({ length: players }, (_, i) => ({ name: `P${i}`, look: i, bot: i > 1 }));
+    return { host: new HostMatch(5, cast, 'hard', 60), guest: new GuestMatch(5, players, 1, 60) };
+  };
+  it('notices when its match goes differently from the host’s', () => {
+    for (const broken of [false, true]) {
+      const { host, guest } = start(3);
+      if (broken) guest.agreed.players[2].hp = 50;
+      for (let t = 0; t < 600; t++) {
+        host.advance(IDLE);
+        // The steps and the number to compare with arrive between two pictures, before the guest has played them
+        guest.receive(t, stepsFrom(host.recorder, t, 1), 2);
+        if (host.world.tick % TICKS === 0) guest.check(host.recorder.replay.checks.length - 1, fingerprint(host.world));
+        guest.advance(IDLE);
+        guest.catchUp();
+      }
+      expect(guest.drifted).toBe(broken);
+    }
+  });
+  it('knows that the very last steps are missing', () => {
+    const { host, guest } = start(2);
+    for (let t = 0; t < 60 * TICKS; t++) { host.advance(IDLE); if (t < 60 * TICKS - 10) guest.receive(t, stepsFrom(host.recorder, t, 1), 2); guest.advance(IDLE); guest.catchUp(); }
+    for (let i = 0; i < 100; i++) guest.advance(IDLE);
+    expect([host.world.over, guest.agreed.over, guest.stuck]).toEqual([true, false, true]);
+    guest.receive(guest.agreed.tick, stepsFrom(host.recorder, guest.agreed.tick, 10), 2);
+    guest.catchUp();
+    expect([guest.agreed.over, guest.stuck]).toEqual([true, false]);
   });
 });
 

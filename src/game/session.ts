@@ -515,7 +515,7 @@ export class Session {
     this.asked += seconds;
     const from = guest.agreed.tick;
     // Ask for steps that are missing even while newer ones keep coming in, and at once if the last answer has been used up.
-    if ((guest.gap !== null && (this.asked > 0.6 || from >= this.askedFor + LONGEST * 5)) || (guest.waiting && this.quiet > 0.25 && this.asked > 0.25)) { this.room?.sendNeed(from); this.asked = 0; this.askedFor = from; }
+    if ((guest.gap !== null && (this.asked > 0.6 || from >= this.askedFor + LONGEST * 5)) || (guest.stuck && this.quiet > 0.25 && this.asked > 0.25)) { this.room?.sendNeed(from); this.asked = 0; this.askedFor = from; }
     // The host's match is over, but its last steps never came. Go back to the class instead of waiting for ever.
     this.stranded = this.room && !this.room.hostPlaying && !guest.agreed.over ? this.stranded + seconds : 0;
     if (this.stranded > 8) { this.stranded = 0; this.menu(); return []; }

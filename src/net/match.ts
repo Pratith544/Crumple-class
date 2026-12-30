@@ -3,7 +3,7 @@ import type { Member } from '../game/cast';
 import { M } from '../sim/maths';
 import { inputsAt, Recorder } from '../sim/replay';
 import { step, type GameEvent } from '../sim/step';
-import { Button, cloneWorld, createWorld, IDLE, LENGTH, type Input, type World } from '../sim/world';
+import { Button, cloneWorld, createWorld, IDLE, LENGTH, TICKS, type Input, type World } from '../sim/world';
 
 /*
  * How online play works
@@ -111,6 +111,8 @@ export class GuestMatch {
   drifted = false;
   private mine = new Map<number, Input>();
   private news = new Map<number, Input[]>();
+  /** What the host's world came to at the end of each second, until this one gets there. */
+  private checks = new Map<number, number>();
   private latest: Input[];
   private margins: number[] = [];
   private settle = 0;
@@ -164,6 +166,9 @@ export class GuestMatch {
     if (Math.abs(off) > 1) { this.owed = off; this.settle = 0.5 + Math.abs(off) / 40; }
   }
 
+  /** There is nothing left to do here until more news comes. Near the end, that can be the last few steps. */
+  get stuck() { return this.waiting || (this.world.over && !this.agreed.over); }
+
   /** The first step that is missing, if later ones are already here. */
   get gap() { return this.news.size > 0 && !this.news.has(this.agreed.tick) ? this.agreed.tick : null; }
 
@@ -176,6 +181,7 @@ export class GuestMatch {
       this.mine.delete(this.agreed.tick);
       events.push(...step(this.agreed, inputs));
       this.recorder.add(inputs, this.agreed);
+      this.compare();
       this.latest = inputs;
       if (this.agreed.over) break;
     }
@@ -217,9 +223,20 @@ export class GuestMatch {
     return { ...this.world, players: this.world.players.map((p, i) => { const a = this.agreed.players[i]; return { ...p, hp: a.hp, out: a.out, shield: a.shield, score: a.score, cough: a.cough }; }) };
   }
 
+  /** The host's number usually comes in before its last steps have been played here, so it has to be kept until then. */
   check(index: number, value: number) {
-    const mine = this.recorder.replay.checks[index];
-    if (mine !== undefined && mine !== value) this.drifted = true;
+    if (!Number.isInteger(index) || index < 0 || index > this.agreed.ends / TICKS) return;
+    this.checks.set(index, value);
+    this.compare();
+  }
+
+  private compare() {
+    const mine = this.recorder.replay.checks;
+    for (const [index, value] of this.checks) {
+      if (index >= mine.length) continue;
+      if (mine[index] !== value) this.drifted = true;
+      this.checks.delete(index);
+    }
   }
 }
 

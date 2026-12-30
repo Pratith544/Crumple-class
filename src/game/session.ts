@@ -76,8 +76,8 @@ export interface Status {
   room: RoomView | null;
   /** In a second try, or on its results page. `count` runs from 3 to 0 before it starts, and `copying` tells that the others still repeat their real moves. */
   trial: { count: number; copying: boolean; from: number; real: number[] } | null;
-  /** Counts finished matches, so each one is added to your profile once. */
-  finished: number;
+  /** Since the page was opened: matches finished, how many of them you won, and whom you crumpled in them. For your profile. */
+  finished: number; won: number; crumpled: number;
 }
 
 const STEP = 1 / TICKS;
@@ -134,6 +134,8 @@ export class Session {
   private inARow = 0;
   private lastOut: Status['lastOut'] = null;
   private finished = 0;
+  private won = 0;
+  private crumpled = 0;
   private sent = '';
   /** Host: the first step not sent yet. Guest: presses not sent yet, and when missing steps were last asked for. */
   private sentUpTo = 0;
@@ -676,6 +678,8 @@ export class Session {
     // A second try is only for fun: it does not count for your profile, and your friends have nothing to do with it
     if (this.trial) { this.trial = null; return; }
     this.finished++;
+    if (this.world.winner === this.mine) this.won++;
+    this.crumpled += this.world.players[this.mine].score;
     if (this.room?.hosting) this.room.finish();
   }
 
@@ -685,7 +689,7 @@ export class Session {
     const p = w.players[this.eyes];
     const room = this.room?.view() ?? null;
     const status: Status = {
-      phase: this.phase, paused: this.paused, mine: this.mine, eyes: this.eyes, cast: this.cast, room, finished: this.finished,
+      phase: this.phase, paused: this.paused, mine: this.mine, eyes: this.eyes, cast: this.cast, room, finished: this.finished, won: this.won, crumpled: this.crumpled,
       trial: this.trial ? { count: Math.max(0, Math.ceil(this.count)), copying: this.trial.copying, from: this.trial.from, real: [] }
         : this.match?.began && this.phase !== 'play' ? { count: 0, copying: false, from: this.match.began.from, real: this.original!.timeline.end.players.map((q) => q.score) } : null,
       secondsLeft: Math.ceil((w.ends - w.tick) / TICKS),

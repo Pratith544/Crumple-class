@@ -78,14 +78,15 @@ export function App() {
 
   useEffect(() => saveProfile(profile), [profile]);
 
-  // Add each finished match to the profile once.
-  const finished = status?.finished ?? 0;
-  const counted = useRef(0);
+  // Add what happened since the last time. That can be more than one match, if they were played in the background.
+  const counted = useRef({ finished: 0, won: 0, crumpled: 0 });
   useEffect(() => {
-    if (!status || finished === counted.current) return;
-    counted.current = finished;
-    setProfile((p) => ({ ...p, played: p.played + 1, won: p.won + (status.winner === status.mine ? 1 : 0), crumpled: p.crumpled + status.scores[status.mine] }));
-  }, [finished, status]);
+    if (!status || status.finished === counted.current.finished) return;
+    const { finished, won, crumpled } = status;
+    const before = counted.current;
+    counted.current = { finished, won, crumpled };
+    setProfile((p) => ({ ...p, played: p.played + finished - before.finished, won: p.won + won - before.won, crumpled: p.crumpled + crumpled - before.crumpled }));
+  }, [status]);
 
   // Laptops with a touch screen can do both, so go by what was used last.
   useEffect(() => {

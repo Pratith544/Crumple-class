@@ -13,7 +13,7 @@ import { shouldTopUp } from '../src/game/topup';
 import { M, metres } from '../src/sim/maths';
 import { RULES_VERSION, verify } from '../src/sim/replay';
 import { step } from '../src/sim/step';
-import { Button, createWorld, fingerprint, RULES, type Input } from '../src/sim/world';
+import { Button, createWorld, fingerprint, IDLE, RULES, type Input } from '../src/sim/world';
 import { facing } from '../src/game/timeline';
 // @ts-expect-error plain JavaScript, because Vercel runs it as it is
 import relay from '../api/ws.js';
@@ -456,6 +456,27 @@ describe('a class through the relay', () => {
     host.leave();
     await until(() => kept === 300, 'the guest to get the class');
     guest.leave();
+  }, 15_000);
+
+  it('changes to a fresh connection during a long match without missing anything', async () => {
+    const got: number[] = [];
+    const host = new Room(true, '', { name: 'H', look: 0 }, nothing, 'relay', address);
+    await until(() => host.view().state === 'open', 'the class');
+    const guest = new Room(false, host.code, { name: 'G', look: 1 }, { ...nothing, steps: (from) => got.push(from) }, 'relay', address);
+    await until(() => host.view().people.length === 2, 'the guest');
+    host.begin(1, castFor(host.players, 2));
+    let sent = 0;
+    const clock = setInterval(() => host.sendSteps(1, packSteps(sent++, [[IDLE, IDLE]], 5)), 20);
+    const [h, g] = [host, guest] as unknown as { socketBorn: number; socketTried: number; socket: WebSocket }[];
+    const old = [h.socket, g.socket];
+    for (const r of [h, g]) { r.socketBorn -= 240_000; r.socketTried -= 240_000; }
+    await until(() => h.socket !== old[0] && g.socket !== old[1] && old.every((s) => s.readyState === 3), 'both to change');
+    await new Promise((r) => setTimeout(r, 500));
+    clearInterval(clock);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent - new Set(got).size).toBeLessThanOrEqual(3);
+    expect(host.view().people).toHaveLength(2);
+    guest.leave(); host.leave();
   }, 15_000);
 
   it('shows two people with the same long name, and their ghosts, as different people everywhere', async () => {

@@ -83,6 +83,8 @@ const DEAD_AFTER = 6_000;
 const MOST_A_SECOND = 250;
 /** The website's server cuts every connection after five minutes. Between two matches is a better moment for a new one. */
 const OLD_AFTER = 100_000;
+/** A match can be as long as a connection lasts, so change to a new one in time. Not everyone at the same moment. */
+const TOO_OLD = { host: 200_000, guest: 235_000 };
 /** The website runs on several computers. A host can be on this many of them at once, so that guests find it on any. */
 const MOST_LINES = 4;
 /** Direct connections that have not said who they are. */
@@ -140,11 +142,13 @@ export class Room {
   /** Host: everyone who has been in this class. A locked door stays open for them. */
   private members = new Set<string>();
   /** Host: every open connection to the relay, and when it last showed a sign of life. */
-  private lines = new Map<WebSocket, { heard: number; born: number }>();
+  private lines = new Map<WebSocket, { heard: number; linkTo(id: string): Link }>();
   private readonly given: boolean;
   /** How often in a row the relay did not know this class. */
   private refused = 0;
   private socketBorn = 0;
+  /** Guest: starts using a newer connection that is already open. */
+  private useNewer: (() => void) | null = null;
   private strangers = 0;
   private socketTried = 0;
   private directTried = 0;
@@ -438,7 +442,6 @@ export class Room {
     // The old connection stays until the new one works. A host keeps it even then, in case it is on another computer.
     const old = this.socket;
     const replace = () => { if (old && old.readyState <= 1) old.close(); };
-      const line = { heard: Date.now(), born: Date.now() };
     let socket: WebSocket;
     try { socket = new WebSocket(`${this.relay}?role=${this.hosting ? 'host' : 'guest'}&class=${this.code}&id=${this.id}`); } catch { return; }
     this.socket = socket;
@@ -446,9 +449,21 @@ export class Room {
     if (this.hosting) {
       const links = new Map<string, Link>();
       const latin = new TextDecoder('latin1');
+      const linkTo = (id: string): Link => {
+        const known = links.get(id);
+        if (known) return known;
+        const name = new TextEncoder().encode(id);
+        const link: Link = {
+          relayed: true, ready: true, heard: Date.now(), close: () => { links.delete(id); },
+          send: (bytes) => { if (socket.readyState !== WebSocket.OPEN) return; const out = new Uint8Array(bytes.length + 8); out.set(name); out.set(bytes, 8); socket.send(out); },
+        };
+        links.set(id, link);
+        return link;
+      };
+      const line = { heard: Date.now(), linkTo };
       socket.onopen = () => {
         if (this.state === 'closed') { socket.close(); return; }
-        line.heard = line.born = this.socketBorn = Date.now();
+        line.heard = this.socketBorn = Date.now();
         this.lines.set(socket, line);
         if (this.lines.size > MOST_LINES) [...this.lines.keys()][0].close();
         socket.send(new Uint8Array([0]));
@@ -460,21 +475,16 @@ export class Room {
         if (this.state === 'joining') { this.state = 'open'; this.events.change(); }
         if (all.length < 9) return;
         const id = latin.decode(all.subarray(0, 8));
-        let link = links.get(id);
-        if (!link) {
-          const name = new TextEncoder().encode(id);
-          link = {
-            relayed: true, ready: true, heard: Date.now(), close: () => { links.delete(id); },
-            send: (bytes) => { if (socket.readyState !== WebSocket.OPEN) return; const out = new Uint8Array(bytes.length + 8); out.set(name); out.set(bytes, 8); socket.send(out); },
-          };
-          links.set(id, link);
-        }
-        this.hear(id, link, all.subarray(8));
+        this.hear(id, linkTo(id), all.subarray(8));
       };
       socket.onclose = (e) => {
         for (const l of links.values()) l.ready = false;
         this.lines.delete(socket);
-        if (this.state === 'closed' || e.code !== 4009) return;
+        if (this.state === 'closed') return;
+        // The relay has put a newer connection of ours in place of this one, so everyone can be reached through that right away
+        const newer = e.code === 4010 && this.socket ? this.lines.get(this.socket) : undefined;
+        if (newer) for (const p of this.people.values()) p.links = p.links.map((l) => (l === links.get(p.id) ? newer.linkTo(p.id) : l));
+        if (e.code !== 4009) return;
         // The host before this one may still be on their way out, so the next try can work.
         if (this.given && Date.now() - this.born < 4000) return;
         // Somebody else has this code. If it is a new class, take another one. If it was ours, someone carried on with it.
@@ -483,10 +493,19 @@ export class Room {
       return;
     }
     const link: Link = { relayed: true, ready: false, heard: Date.now(), send: (bytes) => { if (socket.readyState === WebSocket.OPEN) socket.send(bytes); }, close: () => socket.close() };
-    socket.onopen = () => { replace(); this.socketBorn = Date.now(); link.ready = true; link.heard = Date.now(); this.addToHost(link); this.hello(link); };
-    socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); this.refused = 0; if (bytes.length > 0) this.hearHost(link, bytes); };
-    socket.onclose = (e) => { link.ready = false; if (e.code === 4004) { this.nobody |= 2; this.refused++; }
-      if (e.code === 4010 && this.socket === socket) this.close('You opened this class in another tab, so you play there now.', true); if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`); };
+    // The old connection works until the host has answered on the new one, because the new one may have reached a computer without this class.
+    const change = () => { if (this.host.links.includes(link)) return; this.addToHost(link); this.socketBorn = Date.now(); replace(); };
+    socket.onopen = () => { link.ready = true; link.heard = Date.now(); this.useNewer = () => { if (link.ready) change(); }; if (!this.host.links.some((l) => l.relayed && l.ready)) change(); this.hello(link); };
+    socket.onmessage = (e) => { const bytes = new Uint8Array(e.data as ArrayBuffer); this.refused = 0; change(); if (bytes.length > 0) this.hearHost(link, bytes); };
+    socket.onclose = (e) => {
+      link.ready = false;
+      if (this.socket === socket && old?.readyState === WebSocket.OPEN) this.socket = old;
+      // On the same computer, the relay closes the old connection as soon as there is a new one
+      if (this.socket !== socket) this.useNewer?.();
+      if (e.code === 4004) { this.nobody |= 2; this.refused++; }
+      if (e.code === 4010 && this.socket === socket) this.close('You opened this class in another tab, so you play there now.', true);
+      if (e.code === 4013 && this.state === 'joining') this.close(`This class is full. ${MOST} people can play together.`);
+    };
   }
 
   /** Once a second: say you are still here, notice who is not, and mend what has broken. */
@@ -506,6 +525,7 @@ export class Room {
       const relayed = people.some((p) => p.links.some((l) => l.relayed && l.ready && now - l.heard < STALE_AFTER));
       const lost = people.some((p) => now - p.heard > STALE_AFTER);
       if (now - this.socketTried > (this.lines.size === 0 ? (socketDown ? 1000 : 5000) : lost ? 3000 : relayed ? Infinity : 40_000)) this.connectRelay();
+      if (this.lines.size > 0 && now - this.socketBorn > TOO_OLD.host && now - this.socketTried > 10_000) this.connectRelay();
       // Someone else may still have had the code, such as this same person before a reload
       if (this.peer?.destroyed && now - this.directTried > 10_000) void this.meet();
       if (this.state === 'joining' && now - this.born > 15_000) { this.close('Could not reach the internet to open a class. Check your connection and try again.'); return; }
@@ -519,7 +539,7 @@ export class Room {
     if (direct && this.socket && !socketDown && now - this.born > 8000) this.socket.close();
     const byRelay = this.host.links.find((l) => l.relayed && l.ready);
     const dead = !socketDown && byRelay && now - byRelay.heard > DEAD_AFTER;
-    if (!direct && now - this.socketTried > (socketDown ? (this.refused > 5 ? 4000 : 1500) : dead ? 3000 : Infinity)) this.connectRelay();
+    if (!direct && now - this.socketTried > (socketDown ? (this.refused > 5 ? 4000 : 1500) : dead ? 3000 : now - this.socketBorn > TOO_OLD.guest ? 10_000 : Infinity)) this.connectRelay();
     if (!direct && now - this.directTried > (this.state === 'open' ? 15_000 : 9000)) void this.meet();
     if (this.state === 'joining') {
       // The host may only be away for a moment: sending the invite from a phone puts the game to sleep. So keep trying for a while.

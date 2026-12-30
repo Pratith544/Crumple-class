@@ -50,7 +50,7 @@ After each match the game replays it in the background and compares the two once
 - How fast a swipe turns you: `FINE` and `QUICK` in `src/game/input.ts`
 - When auto reload starts: `src/game/topup.ts`
 - Damage and reloads: `SUPPLIES` and `RULES` in `src/sim/world.ts`
-- How long a match can be: `LENGTH` in `src/sim/world.ts`. Only the bell ends a match.
+- How long a match can be: `LENGTH` in `src/sim/world.ts`. Only the bell ends a match. The relay is cut off after five minutes, so `TOO_OLD` in `src/net/room.ts` has to change too if matches get longer
 - Maps and furniture: `src/sim/room.ts`. Up to 6 players get the classroom, and 7 to 10 get the science lab.
 - How good the bots are: `src/game/bot.ts`
 
